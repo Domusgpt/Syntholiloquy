@@ -57,9 +57,9 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 ## Build, test, deploy
 
 ```bash
-godot --headless --path . -s res://tests/run_tests.gd   # 27 headless checks
+godot --headless --path . -s res://tests/run_tests.gd   # 42 headless checks
 ./tools/build_web.sh                                    # -> build/web
-node tools/verify/verify_web.mjs                        # 20 Chromium E2E checks (audio metered)
+node tools/verify/verify_web.mjs                        # 25 Chromium E2E checks (audio metered, fake camera)
 ./tools/build_android.sh                                # -> build/android/Syntholiloquy.apk
 ```
 

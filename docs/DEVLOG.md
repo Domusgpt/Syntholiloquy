@@ -6,7 +6,7 @@ Newest entries at the bottom. All times are UTC.
 | --- | --- |
 | Branch | `claude/funny-goldberg-wize6z` |
 | Session | `session_01Uqrwab8w4dockVnf6sfhsS` (Claude Code, cloud) |
-| App version | 1.0.0 (Android versionCode 1) |
+| App version | 1.1.0 (Android versionCode 2) |
 | Engine | Godot 4.5.2-stable, GL Compatibility renderer |
 
 ## Track
@@ -18,11 +18,13 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
-| Headless test suite | done, 27/27 | `tests/run_tests.gd` |
-| Chromium end-to-end verifier | done, 20/20 | `tools/verify/verify_web.mjs` |
-| CI: test, build, verify, release, Space deploy | written | `.github/workflows/build.yml` |
-| Web app live on a Hugging Face Space | see the 20:10 entry and later | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| Signed APK on a GitHub Release | see the 20:10 entry and later | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Headless test suite | done, 42/42 | `tests/run_tests.gd` |
+| Chromium end-to-end verifier | done, 25/25 (incl. AIR CAM on a fake camera) | `tools/verify/verify_web.mjs` |
+| CI: test, build, verify, release, Space deploy | green on GitHub (`5467c93`) | `.github/workflows/build.yml` |
+| Web app live on a Hugging Face Space | **live**, 25/25 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
+| Signed APK hosted | **live** on the Space (`download/`) | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| GitHub Release | **blocked**: cloud sessions cannot create Releases | owner or a tag run with secrets |
+| AIR CAM in the Android app | done (1.1.0); needs on-device check | `scripts/air_theremin_tracker.gd` |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
 | CI signing and Space secrets | **needs the repo owner** | [DEPLOYMENT.md](DEPLOYMENT.md#signing) |
 
@@ -137,3 +139,123 @@ Checks on the final tree:
     - minSdk 24, target 35, label Syntholiloquy
     - native code arm64-v8a and armeabi-v7a
     - no `uses-permission`, `allowBackup=false`
+
+### 2026-12-11 20:12 — CI on GitHub: all green (`5467c93`)
+
+- Run 48865821354:
+  - Godot toolchain, headless tests and Android build: passed
+  - web build plus Chromium verify: 20/20 on the GitHub runner
+  - release and deploy-space: skipped (not a tag)
+
+### 2026-12-11 20:13 — GitHub Release refused; the Space hosts the APK (`b505b98`)
+
+- `POST /releases` returned 403: "Creating, editing, or deleting releases is
+  not permitted for this session type."
+- So the Hugging Face Space became the primary APK host:
+  `download/Syntholiloquy.apk`, linked through `resolve/main`.
+- Changes for this:
+  - the start screen, README, Space card and DEPLOYMENT now point there
+  - the CI `deploy-space` job ships the APK when it carries the pinned
+    release certificate
+  - the `.sha256` file names the bare file, so `sha256sum -c` works
+
+### 2026-12-11 20:14–20:37 — Deploy 1.0.0 to the Space
+
+Builds ran in an HF sandbox on the owner's account, because this container
+holds no HF token.
+
+- **Toolchain:** Godot 4.5.2 checked against SHA-512; JDK 21; Android
+  build-tools 35.0.1.
+- **Signing key transfer:** the keystore was encrypted to a one-time
+  RSA-4096 key generated inside the sandbox (RSA-OAEP-SHA256 wrapping
+  AES-256). Hashes matched after decryption. The key was shredded right
+  after signing, and the sandbox was terminated.
+- **Builds at `b505b98`:** tests 27/27, then web and APK. The APK's
+  certificate matches the pinned release key.
+- **Upload:** the first attempt was refused because the Space card's
+  `short_description` was over 60 characters. After shortening it, the
+  upload became Space commit `0861a6c`.
+- **Live checks:**
+  - The root URL redirected to huggingface.co for about a minute after the
+    upload, then served the app.
+  - `verify_web.mjs --url` against the live Space: **20/20**.
+  - The app boots inside the huggingface.co Space page (iframe), and its
+    APK link is present.
+  - The APK downloaded from the live URL passes `sha256sum -c`, and its
+    certificate matches.
+
+### 2026-12-11 20:40–21:05 — AIR CAM in the APK; verifier made deterministic (`50fce8d`, 1.1.0)
+
+**Why AIR CAM did nothing in the APK.** The original code used only the
+browser camera API (`getUserMedia`), so native builds fell straight back to
+touch, and the APK declared no camera permission.
+
+The fix uses Godot 4.5's `CameraServer`, which on Android is Camera2 through
+the NDK. I checked this against the 4.5.2 source and the export template:
+
+- **Permission:** `CAMERA` is requested only when AIR CAM is turned on.
+  Denial, no camera, no frames and disconnects each fall back to touch with
+  a clear status message.
+- **Camera mode:**
+  - front camera preferred
+  - smallest YUV mode whose width is a multiple of 64, because 4.5 copies
+    the Y plane without row padding
+  - the feed's sensor rotation is applied
+- **Frames:**
+  - read back through `CameraTexture.get_image()` (GLES path:
+    framebuffer + `glReadPixels`)
+  - reduced to the same 24×18 brightness grid
+  - one motion analysis now serves both web and native
+- **Lifecycle:** the camera is released on app pause and reopened on resume.
+- **Telemetry:** a new `air_cam` event (state, source, camera mode).
+
+Verifier flakiness, measured rather than guessed:
+
+- **Launch pads:** they are bar-quantized, so the check now listens across
+  two bars.
+- **Drums:** an instrumented run showed hits reaching the output 1.0–1.75 s
+  after the key press under SwiftShader (about 10 fps). The old 1.6 s
+  window could end before any sound. The window is now 3.6 s. On real
+  hardware the latency is about the 0.2 s buffer lead.
+- **Tabs:** a new `view_changed` telemetry event lets the verifier confirm
+  which tab is active before each audio check.
+- **AIR CAM:** a new check on Chromium's fake camera (live + theremin peak).
+- **URLs:** an explicit `…/index.html` URL is no longer mangled.
+
+Version 1.1.0 (versionCode 2). The APK now declares `CAMERA` only.
+
+Checks:
+
+- headless **42/42**
+- Chromium **25/25**, twice in a row
+- web AIR CAM on the fake camera locks on and plays (peak 0.36–0.38)
+
+Not verifiable here, so it needs a phone:
+
+- native AIR CAM on a real camera
+- whether the image is upright (0° and 180° are covered by tests, and are
+  the cases for this landscape-locked app)
+- `aapt2` warns about `mipmap/themed_icon`, an unused entry in Godot's
+  prebuilt template. The launcher uses `mipmap-anydpi-v26/icon.xml`, which
+  is present.
+
+### 2026-12-11 21:25–21:50 — Deploy 1.1.0 to the Space (`50fce8d`)
+
+Same sandbox route as 1.0.0: a fresh one-time transfer key, and the keystore
+shredded after signing.
+
+- **Sandbox:**
+  - tests 42/42
+  - APK release-signed (certificate matches), versionCode 2 / 1.1.0
+  - the only permission is `CAMERA`
+- **Upload:** Space commit `4ea147d`. The sandbox was terminated.
+- **Live checks:**
+  - `version.json` reports 1.1.0 / `50fce8d`.
+  - The APK downloaded from the live URL passes `sha256sum -c` (`83a1e282…`)
+    and its certificate matches.
+  - `verify_web.mjs --url https://gen-rl-millz-syntholiloquy.static.hf.space/`:
+    **25/25**, including AIR CAM on the fake camera (theremin peak 0.397).
+- **GitHub CI** on `50fce8d` (run 48875067998): **success**.
+
+The 1.0.0 → 1.1.0 update installs over 1.0.0 because both are signed with
+the same key and versionCode increased.
