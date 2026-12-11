@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Syntholiloquy mark: a voice-bubble ring carrying a living waveform.
+       Palette: void #07061A, cyan #1AEBFF, violet #8A5CFF, magenta #FF3DB8. -->
+  <defs>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1AEBFF"/>
+      <stop offset="0.55" stop-color="#8A5CFF"/>
+      <stop offset="1" stop-color="#FF3DB8"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7DF6FF"/>
+      <stop offset="0.5" stop-color="#1AEBFF"/>
+      <stop offset="1" stop-color="#C9A8FF"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softglow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g id="mark" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- speech-bubble ring with tail (lower-left) -->
+    <path filter="url(#glow)" stroke="url(#ring)" stroke-width="22"
+      d="M256 92 C352 92 428 162 428 252 C428 342 352 412 256 412 C230 412 205 407 183 398 L112 428 L128 360 C100 332 84 294 84 252 C84 162 160 92 256 92 Z"/>
+    <!-- waveform: a sine whose amplitude swells and fades like a spoken phrase -->
+    <path filter="url(#softglow)" stroke="url(#wave)" stroke-width="17"
+      d="M148 256 C160 232 172 232 184 256 C196 309 208 309 220 256 C232 173 244 173 256 256 C268 339 280 339 292 256 C304 203 316 203 328 256 C340 280 352 280 364 256"/>
+  </g>
+</svg>

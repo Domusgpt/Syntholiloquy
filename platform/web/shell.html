@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Syntholiloquy: a gesture-driven neon synthesizer, drum machine, step sequencer and launch-pad workstation that runs in your browser.">
+<meta name="theme-color" content="#05040F">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Syntholiloquy">
+<meta property="og:description" content="Gesture synth · drum machine · step sequencer · launch pads. Play it in the browser or install the Android app.">
+<meta property="og:image" content="__SITE_URL__og-card.png">
+<meta property="og:url" content="__SITE_URL__">
+<meta name="twitter:card" content="summary_large_image">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>$GODOT_PROJECT_NAME</title>
+<style>
+@font-face { font-family: "Chakra Petch"; src: url("fonts/ChakraPetch-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Space Mono"; src: url("fonts/SpaceMono-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+
+:root {
+	--void: #05040F;
+	--cyan: #1AEBFF;
+	--violet: #8A5CFF;
+	--magenta: #FF3DB8;
+	--ink: #E6F7FF;
+	--muted: #8D9BC4;
+	--display: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+	--mono: "Space Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+html, body { height: 100%; }
+body {
+	color: var(--ink);
+	background: var(--void);
+	overflow: hidden;
+	touch-action: none;
+	-webkit-tap-highlight-color: transparent;
+	-webkit-user-select: none;
+	user-select: none;
+}
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+
+/* ---------- Boot / start overlay ---------- */
+#boot {
+	position: fixed; inset: 0; z-index: 10;
+	display: grid; place-items: center;
+	padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+	background:
+		radial-gradient(60% 70% at 12% 45%, rgba(110, 60, 220, 0.20), transparent 70%),
+		radial-gradient(55% 65% at 88% 30%, rgba(14, 120, 140, 0.20), transparent 70%),
+		radial-gradient(120% 120% at 50% 50%, #0B0A24 0%, var(--void) 70%);
+	transition: opacity 420ms ease, visibility 420ms;
+	font-family: var(--display);
+}
+#boot.leaving { opacity: 0; visibility: hidden; }
+
+.aura {
+	position: absolute; width: min(70vmin, 560px); aspect-ratio: 1; border-radius: 50%;
+	background: conic-gradient(from 0deg, rgba(26,235,255,0.16), rgba(138,92,255,0.16), rgba(255,61,184,0.14), rgba(26,235,255,0.16));
+	filter: blur(48px); animation: spin 14s linear infinite; pointer-events: none;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.card {
+	position: relative; width: min(92vw, 520px);
+	display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 1.8vh, 16px);
+	text-align: center;
+}
+.mark { width: clamp(84px, 22vmin, 148px); height: auto; filter: drop-shadow(0 0 18px rgba(26,235,255,0.35)); }
+.mark .wave { stroke-dasharray: 420; stroke-dashoffset: 420; animation: draw 1.6s ease-out 0.15s forwards, breathe 3.2s ease-in-out 1.8s infinite; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes breathe { 50% { opacity: 0.72; } }
+
+h1 {
+	margin: 0; font-weight: 700; letter-spacing: 0.18em;
+	font-size: clamp(22px, 5.2vmin, 40px);
+	background: linear-gradient(90deg, var(--cyan), var(--violet) 55%, var(--magenta));
+	-webkit-background-clip: text; background-clip: text; color: transparent;
+	text-shadow: 0 0 24px rgba(26,235,255,0.15);
+}
+.tag { margin: 0; color: var(--muted); font-family: var(--mono); font-size: clamp(10px, 1.9vmin, 13px); letter-spacing: 0.08em; text-transform: uppercase; }
+
+.meter {
+	width: min(78vw, 360px); height: 6px; border-radius: 999px; overflow: hidden;
+	background: rgba(255,255,255,0.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+}
+.meter > i {
+	display: block; height: 100%; width: 0%; border-radius: inherit;
+	background: linear-gradient(90deg, var(--cyan), var(--violet), var(--magenta));
+	box-shadow: 0 0 14px rgba(26,235,255,0.55);
+	transition: width 180ms ease-out;
+}
+.meter.indeterminate > i { width: 35%; animation: sweep 1.2s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.status { margin: 0; min-height: 1.3em; font-family: var(--mono); font-size: 12px; color: #A9B6DA; letter-spacing: 0.04em; }
+
+#start {
+	appearance: none; border: 0; cursor: pointer;
+	margin-top: 4px; padding: 14px 34px; border-radius: 999px;
+	font: 700 clamp(14px, 2.6vmin, 18px)/1 var(--display); letter-spacing: 0.22em; color: #04121A;
+	background: linear-gradient(90deg, var(--cyan), #6FD8FF 40%, var(--violet));
+	box-shadow: 0 0 0 1px rgba(255,255,255,0.25) inset, 0 0 28px rgba(26,235,255,0.45), 0 0 64px rgba(138,92,255,0.25);
+	animation: pulse 2.4s ease-in-out infinite;
+}
+#start:hover { filter: brightness(1.08); }
+#start:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 1px rgba(255,255,255,0.25) inset, 0 0 40px rgba(26,235,255,0.65), 0 0 90px rgba(138,92,255,0.35); } }
+
+.hint { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: 0.05em; }
+.links { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; }
+.links a { color: #9FEFFF; text-decoration: none; padding: 6px 10px; border-radius: 999px; background: rgba(26,235,255,0.07); box-shadow: inset 0 0 0 1px rgba(26,235,255,0.18); }
+.links a:hover, .links a:focus-visible { background: rgba(26,235,255,0.14); outline: none; }
+
+#notice {
+	max-width: 440px; padding: 14px 16px; border-radius: 12px; text-align: left;
+	background: rgba(255, 61, 120, 0.10); box-shadow: inset 0 0 0 1px rgba(255, 61, 120, 0.35);
+	font: 12px/1.5 var(--mono); color: #FFD3E2; white-space: pre-line;
+}
+#notice button { margin-top: 10px; font: 700 11px var(--mono); letter-spacing: 0.08em; padding: 8px 14px; border-radius: 999px; border: 0; cursor: pointer; background: #FF3D88; color: #1A0010; }
+
+/* Phones held upright: the workstation is landscape-first. Non-blocking hint. */
+#rotate-hint {
+	display: none; position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 5;
+	pointer-events: none; padding: 12px 18px; border-radius: 999px; white-space: nowrap;
+	background: rgba(5, 4, 15, 0.84); box-shadow: inset 0 0 0 1px rgba(26,235,255,0.35), 0 0 24px rgba(26,235,255,0.2);
+	font: 700 12px/1 var(--mono); color: #BFF6FF; letter-spacing: 0.06em;
+}
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 700px) {
+	body.playing #rotate-hint { display: block; animation: hintfade 7s ease forwards; }
+}
+@keyframes hintfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+[hidden] { display: none !important; }
+
+@media (max-height: 420px) {
+	.tag, .hint { display: none; }
+	.card { gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.aura, #start, .mark .wave, .meter.indeterminate > i { animation: none !important; }
+	.mark .wave { stroke-dashoffset: 0; }
+}
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Syntholiloquy instrument surface">
+	Your browser does not support the canvas element.
+</canvas>
+
+<noscript>Syntholiloquy needs JavaScript and WebGL 2 to run.</noscript>
+
+<div id="rotate-hint" role="status">↻ Rotate to landscape for the full workstation</div>
+
+<div id="boot" role="dialog" aria-modal="true" aria-labelledby="boot-title" aria-describedby="boot-status">
+	<div class="aura" aria-hidden="true"></div>
+	<div class="card">
+		<svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+			<defs>
+				<linearGradient id="bm-ring" x1="0" y1="0" x2="1" y2="1">
+					<stop offset="0" stop-color="#1AEBFF"/><stop offset="0.55" stop-color="#8A5CFF"/><stop offset="1" stop-color="#FF3DB8"/>
+				</linearGradient>
+				<linearGradient id="bm-wave" x1="0" y1="0" x2="1" y2="0">
+					<stop offset="0" stop-color="#7DF6FF"/><stop offset="0.5" stop-color="#1AEBFF"/><stop offset="1" stop-color="#C9A8FF"/>
+				</linearGradient>
+			</defs>
+			<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+				<path stroke="url(#bm-ring)" stroke-width="22" d="M256 92 C352 92 428 162 428 252 C428 342 352 412 256 412 C230 412 205 407 183 398 L112 428 L128 360 C100 332 84 294 84 252 C84 162 160 92 256 92 Z"/>
+				<path class="wave" stroke="url(#bm-wave)" stroke-width="17" d="M148 256 C160 232 172 232 184 256 C196 309 208 309 220 256 C232 173 244 173 256 256 C268 339 280 339 292 256 C304 203 316 203 328 256 C340 280 352 280 364 256"/>
+			</g>
+		</svg>
+		<h1 id="boot-title">SYNTHOLILOQUY</h1>
+		<p class="tag">Gesture synth · drums · sequencer · launch pads</p>
+		<div class="meter indeterminate" id="meter" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+		<p class="status" id="boot-status" aria-live="polite">Preparing…</p>
+		<button id="start" type="button" hidden>TAP TO PLAY</button>
+		<p class="hint" id="hint">Headphones recommended · sound starts when you tap</p>
+		<div id="notice" role="alert" hidden></div>
+		<nav class="links" aria-label="More">
+			<a id="apk-link" href="#" target="_blank" rel="noopener">Android app (APK)</a>
+			<a id="src-link" href="#" target="_blank" rel="noopener">Source</a>
+		</nav>
+	</div>
+</div>
+
+<script>
+/* Syntholiloquy web host: runs before the engine so the bridges exist when
+   Godot's autoloads look for them. */
+(function () {
+	'use strict';
+
+	const CONFIG = Object.freeze({
+		version: '__APP_VERSION__',
+		build: '__BUILD_ID__',
+		apkUrl: '__APK_URL__',
+		sourceUrl: '__SOURCE_URL__',
+		// Empty = telemetry never leaves the device (it stays in the in-page
+		// ring buffer, readable via window.syntholiloquy.diagnostics()).
+		telemetryEndpoint: '__TELEMETRY_ENDPOINT__',
+	});
+	const configured = (v) => typeof v === 'string' && v.length > 0 && !/^__[A-Z_]+__$/.test(v);
+
+	/* ---------------- Telemetry / diagnostics (host side) ---------------- */
+	const RING_MAX = 200;
+	const ring = [];
+	let sentUpTo = 0;
+	const t0 = performance.now();
+	const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+	const privacyOptOut = navigator.doNotTrack === '1' || window.doNotTrack === '1' || navigator.globalPrivacyControl === true;
+
+	function pushEvent(ev) {
+		ring.push(ev);
+		if (ring.length > RING_MAX) {
+			ring.shift();
+			sentUpTo = Math.max(0, sentUpTo - 1);
+		}
+	}
+	function record(name, props) {
+		pushEvent({ schema: 1, src: 'host', sid: sessionId, t_ms: Math.round(performance.now() - t0), name, props: props || {} });
+	}
+	function flushTelemetry(reason) {
+		if (!configured(CONFIG.telemetryEndpoint) || privacyOptOut || sentUpTo >= ring.length || !navigator.sendBeacon) {
+			return;
+		}
+		const batch = ring.slice(sentUpTo);
+		const body = JSON.stringify({ app: 'syntholiloquy', version: CONFIG.version, build: CONFIG.build, reason, events: batch });
+		if (navigator.sendBeacon(CONFIG.telemetryEndpoint, new Blob([body], { type: 'application/json' }))) {
+			sentUpTo = ring.length;
+		}
+	}
+	window.addEventListener('error', (e) => record('page_error', {
+		msg: String(e.message || '').slice(0, 200),
+		src: String(e.filename || '').split('/').pop(),
+		line: e.lineno || 0,
+	}));
+	window.addEventListener('unhandledrejection', (e) => record('page_rejection', {
+		msg: String((e.reason && e.reason.message) || e.reason || '').slice(0, 200),
+	}));
+
+	window.syntholiloquyHost = {
+		// Called by the AppTelemetry autoload with one JSON event per call.
+		telemetry(json) {
+			try { pushEvent(JSON.parse(json)); } catch (err) { /* malformed event: drop */ }
+		},
+	};
+
+	/* ---------------- Audio context tracking ---------------- */
+	// Godot creates its AudioContext before any user gesture, so it starts
+	// suspended. Keep a handle so the start gate can resume it on tap.
+	const audioContexts = [];
+	const NativeAC = window.AudioContext || window.webkitAudioContext;
+	if (NativeAC) {
+		const TrackedAudioContext = function (...args) {
+			const ctx = new NativeAC(...args);
+			audioContexts.push(ctx);
+			ctx.addEventListener('statechange', () => record('audio_state', { state: ctx.state }));
+			record('audio_context', { sample_rate: ctx.sampleRate, base_latency_ms: Math.round((ctx.baseLatency || 0) * 1000), state: ctx.state });
+			return ctx;
+		};
+		TrackedAudioContext.prototype = NativeAC.prototype;
+		window.AudioContext = TrackedAudioContext;
+		if (window.webkitAudioContext) {
+			window.webkitAudioContext = TrackedAudioContext;
+		}
+	}
+
+	/* ---------------- Pillowfort host bridge (storage + gamepad) ---------------- */
+	// The game was built against Pillowfort's host bridge. This is a standalone
+	// implementation of the same contract, backed by localStorage.
+	const NS = 'syntholiloquy:v1:';
+	const LIMITS = { value: 64 * 1024, keys: 64, total: 256 * 1024 };
+	const memory = new Map();
+	const ls = (() => {
+		try {
+			const probe = NS + '__probe__';
+			window.localStorage.setItem(probe, '1');
+			window.localStorage.removeItem(probe);
+			return window.localStorage;
+		} catch (err) {
+			return null; // private mode / blocked third-party storage: session-only
+		}
+	})();
+	const enc = new TextEncoder();
+	const ok = (data) => ({ ok: true, data: data === undefined ? null : data, error: '' });
+	const fail = (msg) => ({ ok: false, data: null, error: String(msg) });
+
+	function rawKeys() {
+		if (!ls) {
+			return Array.from(memory.keys());
+		}
+		const out = [];
+		for (let i = 0; i < ls.length; i++) {
+			const k = ls.key(i);
+			if (k && k.startsWith(NS)) {
+				out.push(k.slice(NS.length));
+			}
+		}
+		return out;
+	}
+	const rawGet = (k) => (ls ? ls.getItem(NS + k) : (memory.has(k) ? memory.get(k) : null));
+	const rawSet = (k, v) => (ls ? ls.setItem(NS + k, v) : memory.set(k, v));
+	const rawDel = (k) => (ls ? ls.removeItem(NS + k) : memory.delete(k));
+	function totalBytes(excludeKey) {
+		let total = 0;
+		for (const k of rawKeys()) {
+			if (k !== excludeKey) {
+				const v = rawGet(k);
+				total += v ? enc.encode(v).length : 0;
+			}
+		}
+		return total;
+	}
+
+	const storage = {
+		get({ key, defaultValue }) {
+			const v = rawGet(String(key));
+			return ok(v === null ? defaultValue : JSON.parse(v));
+		},
+		set({ key, value }) {
+			key = String(key || '');
+			if (!key) {
+				return fail('Key must be a non-empty string');
+			}
+			const json = JSON.stringify(value === undefined ? null : value);
+			const size = enc.encode(json).length;
+			if (size > LIMITS.value) {
+				return fail(`Value for '${key}' is ${size} bytes; limit is ${LIMITS.value}`);
+			}
+			const exists = rawGet(key) !== null;
+			if (!exists && rawKeys().length >= LIMITS.keys) {
+				return fail(`Key limit reached (${LIMITS.keys})`);
+			}
+			if (totalBytes(key) + size > LIMITS.total) {
+				return fail(`Total storage limit reached (${LIMITS.total} bytes)`);
+			}
+			rawSet(key, json);
+			return ok(JSON.parse(json));
+		},
+		delete({ key }) {
+			rawDel(String(key));
+			return ok(null);
+		},
+		clear() {
+			rawKeys().forEach(rawDel);
+			return ok(null);
+		},
+		keys() {
+			return ok(rawKeys());
+		},
+	};
+
+	function safeStorage(method, args) {
+		try {
+			const fn = Object.prototype.hasOwnProperty.call(storage, method) ? storage[method] : null;
+			return fn ? fn(args || {}) : fail('Unknown storage method: ' + method);
+		} catch (err) {
+			// QuotaExceededError, JSON errors, SecurityError in locked-down iframes
+			record('storage_error', { method, msg: String(err && err.message || err).slice(0, 160) });
+			return fail(err && err.message || err);
+		}
+	}
+
+	const autoSaveSubs = new Map();
+	let nextSubId = 1;
+	function runAutoSave(id, reason) {
+		const sub = autoSaveSubs.get(id);
+		if (!sub) {
+			return;
+		}
+		let submitted = null;
+		const submitter = { submit(json) { submitted = json; } };
+		try {
+			sub.cb(reason, submitter); // synchronous: the game builds its snapshot now
+		} catch (err) {
+			record('autosave_error', { msg: String(err && err.message || err).slice(0, 160) });
+			return;
+		}
+		if (submitted === null || submitted === undefined) {
+			return;
+		}
+		let payload;
+		try { payload = JSON.parse(submitted); } catch (err) { return; }
+		if (sub.key) {
+			safeStorage('set', { key: sub.key, value: payload });
+		} else if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+			for (const [k, v] of Object.entries(payload)) {
+				safeStorage('set', { key: k, value: v });
+			}
+		}
+	}
+	function runAllAutoSaves(reason) {
+		for (const id of Array.from(autoSaveSubs.keys())) {
+			runAutoSave(id, reason);
+		}
+	}
+
+	window.pillowfortGodotBridge = {
+		storageCall(method, argsJson, cb) {
+			let args = {};
+			try { args = argsJson ? JSON.parse(argsJson) : {}; } catch (err) { args = {}; }
+			const payload = JSON.stringify(safeStorage(String(method), args));
+			// Resolve after the current engine frame, like a real async host.
+			Promise.resolve().then(() => cb(payload));
+		},
+		storageSubscribeAutoSave(optionsJson, cb) {
+			let opts = {};
+			try { opts = JSON.parse(optionsJson || '{}') || {}; } catch (err) { opts = {}; }
+			const id = nextSubId++;
+			const requested = Number(opts.intervalMs);
+			const interval = requested === 0 ? 0 : Math.max(1000, Number.isFinite(requested) ? requested : 10000);
+			const timer = interval ? setInterval(() => runAutoSave(id, 'interval'), interval) : 0;
+			autoSaveSubs.set(id, { cb, key: typeof opts.key === 'string' ? opts.key : '', timer });
+			return id;
+		},
+		storageUnsubscribeAutoSave(id) {
+			const sub = autoSaveSubs.get(Number(id));
+			if (sub) {
+				clearInterval(sub.timer);
+				autoSaveSubs.delete(Number(id));
+			}
+		},
+		// The instrument draws its own touch surfaces; no overlay gamepad needed.
+		gamepadSetControls() {},
+	};
+
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'hidden') {
+			runAllAutoSaves('hidden');
+			flushTelemetry('hidden');
+		}
+	});
+	window.addEventListener('pagehide', () => {
+		runAllAutoSaves('pagehide');
+		flushTelemetry('pagehide');
+	});
+
+	/* ---------------- Public diagnostics handle ---------------- */
+	window.syntholiloquy = Object.freeze({
+		version: CONFIG.version,
+		build: CONFIG.build,
+		diagnostics: () => ({
+			session: sessionId,
+			uptime_s: Math.round((performance.now() - t0) / 1000),
+			persistent_storage: !!ls,
+			telemetry_upload: configured(CONFIG.telemetryEndpoint) && !privacyOptOut,
+			audio: audioContexts.map((c) => ({ state: c.state, sample_rate: c.sampleRate, time: Number(c.currentTime.toFixed(2)) })),
+			events: ring.slice(),
+		}),
+		storageKeys: () => rawKeys(),
+		resetStorage: () => storage.clear(),
+	});
+
+	/* ---------------- Boot UI ---------------- */
+	const $ = (id) => document.getElementById(id);
+	const boot = $('boot');
+	const meter = $('meter');
+	const statusEl = $('boot-status');
+	const startBtn = $('start');
+	const notice = $('notice');
+	const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+	const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+
+	const apkLink = $('apk-link');
+	if (configured(CONFIG.apkUrl) && !isIOS) {
+		apkLink.href = CONFIG.apkUrl;
+	} else {
+		apkLink.hidden = true;
+	}
+	const srcLink = $('src-link');
+	if (configured(CONFIG.sourceUrl)) {
+		srcLink.href = CONFIG.sourceUrl;
+	} else {
+		srcLink.hidden = true;
+	}
+
+	function setProgress(current, total) {
+		if (current > 0 && total > 0) {
+			const pct = Math.min(100, Math.round((current / total) * 100));
+			meter.classList.remove('indeterminate');
+			meter.firstElementChild.style.width = pct + '%';
+			meter.setAttribute('aria-valuenow', String(pct));
+			statusEl.textContent = `Loading ${(current / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`;
+		} else {
+			meter.classList.add('indeterminate');
+			statusEl.textContent = 'Loading…';
+		}
+	}
+
+	function showNotice(text, retry) {
+		notice.textContent = text;
+		if (retry) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = 'RELOAD';
+			b.addEventListener('click', () => window.location.reload());
+			notice.appendChild(document.createElement('br'));
+			notice.appendChild(b);
+		}
+		notice.hidden = false;
+		meter.hidden = true;
+		startBtn.hidden = true;
+		statusEl.textContent = '';
+	}
+
+	function enterInstrument() {
+		record('start_tap', { since_boot_ms: Math.round(performance.now() - t0), coarse });
+		audioContexts.forEach((ctx) => {
+			if (ctx.state !== 'running' && ctx.state !== 'closed') {
+				ctx.resume().catch(() => {});
+			}
+		});
+		// Phones/tablets: fill the screen and hold landscape where allowed.
+		if (coarse && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+			document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+				.then(() => (screen.orientation && screen.orientation.lock ? screen.orientation.lock('landscape') : null))
+				.catch(() => {});
+		}
+		document.body.classList.add('playing');
+		boot.classList.add('leaving');
+		boot.setAttribute('aria-hidden', 'true');
+		setTimeout(() => boot.remove(), 450);
+		const canvas = $('canvas');
+		if (canvas) {
+			canvas.focus();
+		}
+	}
+	startBtn.addEventListener('click', enterInstrument);
+	if (coarse && window.matchMedia('(orientation: portrait)').matches) {
+		$('hint').textContent = 'Best in landscape · headphones recommended';
+	}
+	window.__syntholiloquyBoot = { setProgress, showNotice, record, startBtn, statusEl, meter, coarse };
+}());
+</script>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+(function () {
+	'use strict';
+	const ui = window.__syntholiloquyBoot;
+	const t0 = performance.now();
+	let engine;
+	try {
+		engine = new Engine(GODOT_CONFIG);
+	} catch (err) {
+		ui.showNotice('The engine script failed to load.\nCheck your connection and reload.', true);
+		return;
+	}
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		ui.record('missing_features', { missing });
+		ui.showNotice(
+			'Your browser is missing features Syntholiloquy needs:\n• ' + missing.join('\n• ') +
+			'\n\nUse a current Chrome, Edge, Firefox or Safari (16.4+) with hardware acceleration on.'
+		);
+		return;
+	}
+	ui.statusEl.textContent = 'Loading…';
+	engine.startGame({
+		onProgress: (current, total) => ui.setProgress(current, total),
+	}).then(() => {
+		ui.record('engine_started', { load_ms: Math.round(performance.now() - t0) });
+		ui.meter.hidden = true;
+		ui.statusEl.textContent = 'Ready';
+		ui.startBtn.hidden = false;
+		ui.startBtn.focus({ preventScroll: true });
+	}).catch((err) => {
+		console.error(err);
+		ui.record('engine_failed', { msg: String(err && err.message || err).slice(0, 200) });
+		ui.showNotice('Syntholiloquy could not start:\n' + String(err && err.message || err), true);
+	});
+}());
+</script>
+</body>
+</html>

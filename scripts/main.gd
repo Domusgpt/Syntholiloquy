@@ -3891,6 +3891,9 @@ func _on_stem_export_requested(source_mode: String, stem_ids: Array[String], bit
 			bit_depth,
 			kb,
 		]
+		var stem_paths: Array = res.get("paths", [])
+		if not stem_paths.is_empty():
+			msg += _export_location_suffix(str(stem_paths[0]))
 		if _stem_modal != null:
 			_stem_modal.show_export_result(true, msg)
 		_show_status_toast(msg, 3.6, Color(0.20, 1.0, 0.76, 0.96))
@@ -3901,6 +3904,14 @@ func _on_stem_export_requested(source_mode: String, stem_ids: Array[String], bit
 			_stem_modal.show_export_result(false, "Export failed: %s" % err_msg)
 		_show_status_toast("STEM EXPORT: %s" % err_msg, 2.4, Color(1.0, 0.72, 0.30, 0.95))
 	_refresh_ui_state()
+
+
+## " -> Download/Syntholiloquy/..." on platforms that save to disk; "" on web,
+## where the browser download bar already shows the file.
+func _export_location_suffix(path: String) -> String:
+	if OS.has_feature("web") or path.is_empty():
+		return ""
+	return "  →  %s" % ExportSink.describe_location({"path": path})
 
 
 func _handle_midi_export() -> void:
@@ -3919,7 +3930,7 @@ func _handle_midi_export() -> void:
 		var n_cnt := int(res.get("notes", 0))
 		var d_cnt := int(res.get("drums", 0))
 		var cc_cnt := int(res.get("cc", 0))
-		var fname := str(res.get("filename", ""))
+		var fname := str(res.get("filename", "")) + _export_location_suffix(str(res.get("path", "")))
 		if str(res.get("kind", "live")) == "seq":
 			_midi_export_btn.tooltip_text = "Exported SEQ Loop: %s (%d synth, %d drums)" % [fname, n_cnt, d_cnt]
 			_show_status_toast("EXPORTED %s  ·  %d NOTES · %d DRUMS" % [fname, n_cnt, d_cnt], 3.0, Color(0.20, 1.0, 0.76, 0.96))

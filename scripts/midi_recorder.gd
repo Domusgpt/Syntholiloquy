@@ -107,12 +107,12 @@ func start_recording() -> void:
 	recording = true
 
 	# Track 0 (Conductor): Track Name, Initial Tempo, Time Signature 4/4
-	_append_meta_text(_tempo_events, 0, 0x03, "Neon Wave Live")
+	_append_meta_text(_tempo_events, 0, 0x03, "Syntholiloquy Live")
 	_append_tempo_event(_tempo_events, 0, _last_bpm)
 	_append_event(_tempo_events, 0, PackedByteArray([0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]))
 
 	# Track 1 (Synth — Channel 1): Track Name, GM Program Change, RPN 0,0 Pitch Bend Range (+/-2st), centered Pitch Bend & initial CCs
-	_append_meta_text(_synth_events, 0, 0x03, "Neon Wave Synth")
+	_append_meta_text(_synth_events, 0, 0x03, "Syntholiloquy Synth")
 	var gm_prog := synth_engine.get_gm_program_for_patch() if synth_engine != null else 81
 	_append_event(_synth_events, 0, PackedByteArray([0xC0, clampi(gm_prog, 0, 127)]))
 	# RPN 0,0: Pitch Bend Sensitivity = +/-2 semitones, 0 cents (standard GM/DAW calibration)
@@ -147,7 +147,7 @@ func start_recording() -> void:
 		synth_engine.capture_active_voices_for_midi()
 
 	# Track 2 (Drums — Channel 10): Track Name (only written to file if drums are recorded)
-	_append_meta_text(_drum_events, 0, 0x03, "Neon Wave Drums")
+	_append_meta_text(_drum_events, 0, 0x03, "Syntholiloquy Drums")
 
 	state_changed.emit()
 
@@ -498,7 +498,7 @@ func build_sequencer_midi_data(step_seq: StepSequencer) -> Dictionary:
 
 	# Track 0: Conductor (Tempo + 4/4 Time Signature)
 	var t_tempo: Array[Dictionary] = []
-	var title_utf8 := ("Neon Wave SEQ %dB" % bars).to_utf8_buffer()
+	var title_utf8 := ("Syntholiloquy SEQ %dB" % bars).to_utf8_buffer()
 	var title_buf := PackedByteArray([0xFF, 0x03])
 	_write_vlq(title_buf, title_utf8.size())
 	title_buf.append_array(title_utf8)
@@ -515,7 +515,7 @@ func build_sequencer_midi_data(step_seq: StepSequencer) -> Dictionary:
 
 	# Track 1: Melody (Channel 1 / 0x90 & 0x80)
 	var t_melody: Array[Dictionary] = []
-	var mel_name := "Neon Wave Melody".to_utf8_buffer()
+	var mel_name := "Syntholiloquy Melody".to_utf8_buffer()
 	var mel_name_buf := PackedByteArray([0xFF, 0x03])
 	_write_vlq(mel_name_buf, mel_name.size())
 	mel_name_buf.append_array(mel_name)
@@ -533,7 +533,7 @@ func build_sequencer_midi_data(step_seq: StepSequencer) -> Dictionary:
 
 	# Track 2: Drums (Channel 10 / 0x99 & 0x89)
 	var t_drums: Array[Dictionary] = []
-	var drm_name := "Neon Wave Drums".to_utf8_buffer()
+	var drm_name := "Syntholiloquy Drums".to_utf8_buffer()
 	var drm_name_buf := PackedByteArray([0xFF, 0x03])
 	_write_vlq(drm_name_buf, drm_name.size())
 	drm_name_buf.append_array(drm_name)
@@ -618,26 +618,16 @@ func build_sequencer_midi_data(step_seq: StepSequencer) -> Dictionary:
 
 
 func _save_or_download_midi(bytes: PackedByteArray, filename: String, extra: Dictionary) -> Dictionary:
+	var saved := ExportSink.save_bytes(bytes, filename, "audio/midi", "midi_exports")
+	if not bool(saved.get("ok", false)):
+		return {"ok": false, "message": str(saved.get("message", "SAVE ERR"))}
 	var result := extra.duplicate()
 	result["ok"] = true
 	result["filename"] = filename
 	result["byte_count"] = bytes.size()
-
-	if OS.has_feature("web"):
-		JavaScriptBridge.download_buffer(bytes, filename, "audio/midi")
-		last_export_path = filename
-		return result
-
-	var dir_path := "user://midi_exports"
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
-	var full_path := "%s/%s" % [dir_path, filename]
-	var f := FileAccess.open(full_path, FileAccess.WRITE)
-	if f == null:
-		return {"ok": false, "message": "SAVE ERR"}
-	f.store_buffer(bytes)
-	f.close()
-	last_export_path = full_path
-	result["path"] = full_path
+	result["path"] = saved.get("path", filename)
+	result["location"] = saved.get("location", "")
+	last_export_path = str(result["path"])
 	return result
 
 
@@ -650,7 +640,7 @@ func export_midi() -> Dictionary:
 	var bytes := build_midi_bytes()
 	_export_counter += 1
 	var bpm_int := int(round(_get_bpm()))
-	var filename := "neon_wave_live_%dbpm_%02d.mid" % [bpm_int, _export_counter]
+	var filename := "syntholiloquy_live_%dbpm_%02d.mid" % [bpm_int, _export_counter]
 	return _save_or_download_midi(bytes, filename, {
 		"kind": "live",
 		"notes": recorded_note_count,
@@ -667,7 +657,7 @@ func export_step_sequencer(step_seq: StepSequencer) -> Dictionary:
 	_export_counter += 1
 	var bars := int(built.get("bars", 2))
 	var bpm_int := int(built.get("bpm", 118))
-	var filename := "neon_wave_seq_%dbars_%dbpm_%02d.mid" % [bars, bpm_int, _export_counter]
+	var filename := "syntholiloquy_seq_%dbars_%dbpm_%02d.mid" % [bars, bpm_int, _export_counter]
 	return _save_or_download_midi(bytes, filename, {
 		"kind": "seq",
 		"notes": int(built.get("notes", 0)),

@@ -587,6 +587,10 @@ func _ready() -> void:
 	gen.mix_rate = SAMPLE_RATE
 	gen.buffer_length = BUFFER_LENGTH
 	_player.stream = gen
+	# Generators can only stream. On web, Godot 4.3+ defaults players to
+	# "sample" playback (audio/general/default_playback_type.web), which cannot
+	# play a generator and would log a warning before falling back.
+	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	_player.volume_db = -1.2
 	add_child(_player)
 
@@ -1041,6 +1045,16 @@ func ensure_audio_started() -> void:
 				_fill_audio_chunked(prefill)
 	elif _playback == null:
 		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+
+## Read-only audio health for diagnostics/telemetry: generator underruns
+## (skips) since start and the adaptive buffer lead the engine settled on.
+func get_audio_health() -> Dictionary:
+	return {
+		"playing": _player != null and _player.playing,
+		"skips": _playback.get_skips() if _playback != null else 0,
+		"lead_ms": int(round(_target_lead_sec * 1000.0)),
+	}
 
 
 func apply_preset(preset: Dictionary) -> void:

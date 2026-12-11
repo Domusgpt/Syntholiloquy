@@ -1054,29 +1054,7 @@ static func encode_wav_pcm(interleaved_24k: PackedFloat32Array, bit_depth: int =
 func _save_or_download_wav(bytes: PackedByteArray, filename: String) -> Dictionary:
 	if bytes.is_empty():
 		return {"ok": false, "message": "EMPTY WAV"}
-	if OS.has_feature("web"):
-		JavaScriptBridge.download_buffer(bytes, filename, "audio/wav")
-		return {
-			"ok": true,
-			"filename": filename,
-			"path": filename,
-			"byte_count": bytes.size(),
-		}
-
-	var dir_path := "user://stem_exports"
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
-	var full_path := "%s/%s" % [dir_path, filename]
-	var f := FileAccess.open(full_path, FileAccess.WRITE)
-	if f == null:
-		return {"ok": false, "message": "SAVE ERR"}
-	f.store_buffer(bytes)
-	f.close()
-	return {
-		"ok": true,
-		"filename": filename,
-		"path": full_path,
-		"byte_count": bytes.size(),
-	}
+	return ExportSink.save_bytes(bytes, filename, "audio/wav", "stem_exports")
 
 
 func export_stems_async(
@@ -1122,7 +1100,7 @@ func export_stems_async(
 		var buf_24k: PackedFloat32Array = _get_live_buffer(sid) if use_live else render_seq_stem(sid, step_seq)
 		var stem_ceil_db := synth_engine.master_ceiling_db if (synth_engine != null and synth_engine.master_limiter_enabled) else -0.3
 		var wav_bytes := encode_wav_pcm(buf_24k, bit_depth, stem_ceil_db)
-		var fname := "neon_wave_%s_%dbpm_%02d_%s.wav" % [tag, bpm_int, _export_counter, sid]
+		var fname := "syntholiloquy_%s_%dbpm_%02d_%s.wav" % [tag, bpm_int, _export_counter, sid]
 		var res := _save_or_download_wav(wav_bytes, fname)
 		if bool(res.get("ok", false)):
 			exported_files.append(fname)
