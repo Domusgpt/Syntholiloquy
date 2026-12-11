@@ -2993,6 +2993,10 @@ func _switch_tab(tab: int) -> void:
 	_update_playfield_offsets()
 	_refresh_ui_state()
 
+	var tel := get_node_or_null("/root/AppTelemetry")
+	if tel != null:
+		tel.track("view_changed", {"view": ["synth", "beat", "seq", "launch"][clampi(tab, 0, 3)]})
+
 
 func _sync_launch_editor_ui() -> void:
 	var idx := _launch_playfield.selected_pad_idx

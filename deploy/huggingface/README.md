@@ -7,7 +7,7 @@ sdk: static
 app_file: index.html
 pinned: true
 license: other
-short_description: Gesture synth, drums, sequencer & launch pads in your browser
+short_description: Gesture synth, drums, sequencer and launch pads
 thumbnail: https://gen-rl-millz-syntholiloquy.static.hf.space/og-card.png
 tags:
   - music
@@ -28,7 +28,7 @@ sequencer, launch pads, live MIDI recording and WAV stem export.
 
 **Android app (7.0+, arm64/armv7):** [download Syntholiloquy.apk](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk)
 ([SHA-256](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk.sha256)).
-Release-signed, no permissions; signing certificate SHA-256
+Release-signed. The only permission is the camera, requested when you turn on AIR CAM. Signing certificate SHA-256
 `7f795abb042e1d71a4e60c5a110b7997b7dff6780311ccad7d2d3dead336d980`.
 
 **Source, build and deployment docs:** https://github.com/Domusgpt/Syntholiloquy

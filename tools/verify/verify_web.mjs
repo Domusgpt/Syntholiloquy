@@ -51,7 +51,7 @@ if (!baseUrl) {
 	await new Promise((r) => server.listen(0, '127.0.0.1', r));
 	baseUrl = `http://127.0.0.1:${server.address().port}/`;
 }
-if (!baseUrl.endsWith('/')) baseUrl += '/';
+if (!baseUrl.endsWith('/') && !/\.html?$/i.test(new URL(baseUrl).pathname)) baseUrl += '/'; // keep explicit page URLs (…/index.html) as given
 console.log('verifying', baseUrl);
 
 // Meter everything Godot routes to the speakers.
@@ -103,7 +103,9 @@ const audioCheck = (ok, label, detail = '') => {
 };
 
 const browser = await chromium.launch({
-	args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=user-gesture-required'],
+	// Fake camera: Chromium's synthetic moving test pattern, so AIR CAM tracking can be exercised.
+	args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=user-gesture-required',
+		'--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
 });
 
 // Max output level while `during` runs, sampled until both `ms` has elapsed
@@ -121,6 +123,20 @@ async function peakOver(page, ms, during) {
 	return peak;
 }
 
+// Press Tab until the app reports the wanted view (view_changed telemetry), so
+// audio checks never run on the wrong tab. Returns true when reached.
+async function gotoView(page, view) {
+	const current = () => page.evaluate(() => {
+		const v = window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'view_changed');
+		return v.length ? v[v.length - 1].props.view : 'synth';
+	});
+	for (let i = 0; i < 5 && (await current()) !== view; i++) {
+		await page.keyboard.press('Tab');
+		await page.waitForTimeout(500);
+	}
+	return (await current()) === view;
+}
+
 async function bootToGate(page, label) {
 	const t = Date.now();
 	await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
@@ -135,7 +151,7 @@ async function shot(page, name) {
 
 // ---------------- Desktop ----------------
 {
-	const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true });
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true, permissions: ['camera'] });
 	await ctx.addInitScript(AUDIO_TAP);
 	const page = await ctx.newPage();
 	const consoleErrors = [];
@@ -195,26 +211,42 @@ async function shot(page, name) {
 	check(exportedEv.includes('mid/download'), 'export recorded in telemetry', exportedEv.join(','));
 
 	// Beat tab: keys 1-4 trigger kick/snare/clap/hat.
-	await page.keyboard.press('Tab');
-	await page.waitForTimeout(600);
-	const beatPeak = await peakOver(page, 1600, async () => {
+	check(await gotoView(page, 'beat'), 'Tab switches to the beat pad (view_changed)');
+	// Listen ~3.6 s: under SwiftShader the app runs near 10 fps, so a hit can take
+	// over a second to reach the output (measured), versus ~0.2 s on real devices.
+	const beatPeak = await peakOver(page, 3600, async () => {
 		for (const k of ['1', '2', '3', '4', '1', '2']) { await page.keyboard.press(k); await page.waitForTimeout(180); }
 	});
 	audioCheck(beatPeak > 0.01, 'drum pads produce audio', `peak ${beatPeak.toFixed(3)}`);
 	await shot(page, '04-beat-desktop');
 
-	await page.keyboard.press('Tab');
-	await page.waitForTimeout(800);
+	check(await gotoView(page, 'seq'), 'Tab switches to the sequencer');
 	await shot(page, '05-seq-desktop');
 
-	await page.keyboard.press('Tab');
-	await page.waitForTimeout(800);
-	const padPeak = await peakOver(page, 1400, async () => {
+	check(await gotoView(page, 'launch'), 'Tab switches to the launch pads');
+	// Latched pads are bar-quantized while a clock runs (BAR is the default), so a
+	// press can sound up to one bar later (~2 s at 118 BPM): listen across two bars.
+	const padPeak = await peakOver(page, 4600, async () => {
 		for (const k of ['q', 'w', 'e', 'a']) { await page.keyboard.down(k); await page.waitForTimeout(160); await page.keyboard.up(k); }
 	});
 	audioCheck(padPeak > 0.01, 'launch pads produce audio', `peak ${padPeak.toFixed(3)}`);
 	await shot(page, '06-launch-desktop');
-	await page.keyboard.press('Tab'); // back to synth
+	await gotoView(page, 'synth');
+
+	// AIR CAM (theremin hand tracking) on Chromium's fake camera. Button positions
+	// are for the 1280x720 desktop layout: THEREMIN, then AIR CAM beside it.
+	await page.mouse.click(874, 31);
+	await page.waitForTimeout(700);
+	const airPeak = await peakOver(page, 3600, async () => {
+		await page.mouse.click(898, 31);
+	});
+	const airEv = await page.evaluate(() => window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'air_cam').map((e) => `${e.props.state}/${e.props.source}`));
+	check(airEv.includes('live/web'), 'AIR CAM goes live on a camera (telemetry)', airEv.join(','));
+	audioCheck(airPeak > 0.01, 'AIR CAM hand tracking plays the theremin', `peak ${airPeak.toFixed(3)}`);
+	await shot(page, '07-aircam-desktop');
+	await page.mouse.click(898, 31); // AIR CAM off
+	await page.waitForTimeout(300);
+	await page.mouse.click(818, 31); // THEREMIN off (it shifts left once AIR CAM shows)
 	await page.waitForTimeout(300);
 
 	// Telemetry: Godot's AppTelemetry should have reported through the host.

@@ -12,6 +12,8 @@ configuration nothing leaves the device.
 | `session_start` | app version, platform, engine version, renderer, GPU name, screen and window size, touch support, UI language, audio mix rate and output latency |
 | `health` (every 15 s) | frames per second, process time, static memory; for each audio engine (synth, drums): underruns since the last sample, adaptive buffer lead, playing state |
 | `engine_error` | engine/script error or warning: file:line, function, first 200 characters of the message (at most 40 per session) |
+| `view_changed` | which view was opened (`synth`, `beat`, `seq`, `launch`) |
+| `air_cam` | AIR CAM state (`live`, `denied`, `unavailable`, `no_frames`, `disconnected`), source (`web` or `native`), and on Android the camera mode used (e.g. `320x240 YUV_420_888`) |
 | `file_exported` | file extension, size, where it was saved (`download`, `shared`, `app`, `user`) |
 | `app_paused`, `app_resumed`, `session_end` | lifecycle and session length |
 
@@ -47,8 +49,12 @@ except exports in `Download/`. Android backup is disabled
 
 ## Permissions
 
-- **Android APK:** requests **no** permissions. Motion sensors (tilt/gyro
-  control) need none.
-- **Web:** the browser asks for the camera only when you turn on AIR CAM
-  (motion tracking runs locally on 24×18-pixel frames; no frames are stored
-  or sent). On iOS, tilt control asks for motion access when GYRO is used.
+- **Camera (AIR CAM), web and Android:** asked for only when you turn on
+  AIR CAM in THEREMIN mode, never at launch. Each frame is shrunk in memory
+  to a 24×18 brightness grid, and the motion between two grids steers pitch
+  and volume. Frames are never recorded, stored or sent. On Android the
+  camera is released when the app goes to the background or AIR CAM is
+  turned off. If you deny the permission, AIR CAM falls back to touch.
+- **Android APK:** declares `CAMERA` (for AIR CAM, above) and nothing else.
+  Motion sensors (tilt/gyro control) need no permission.
+- **Web:** on iOS, tilt control asks for motion access when GYRO is used.

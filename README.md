@@ -36,8 +36,9 @@
   launch matrix of chords, progressions and loops with bar quantize.
 - **Capture**: live multi-track MIDI recording (synth, drums, pitch bend,
   CC) and stem export (lead / bass / drums / pads WAV + MIDI).
-- **Motion**: tilt control on phones (gyro). On web, AIR CAM motion tracking
-  uses the front camera.
+- **Motion**: tilt control on phones (gyro). AIR CAM (in THEREMIN mode) tracks
+  your hand with the front camera, on the web and in the Android app: X sets
+  pitch and Y sets volume.
 
 Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Launch ·
 `1`–`6` drums on Beat · `1–4 / Q–R / A–F / Z–V` the 16 launch pads ·
@@ -51,7 +52,7 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 | Requirements | WebGL 2 browser (Chrome, Edge, Firefox, Safari 16.4+) | Android 7.0+ (API 24), arm64 or armv7 |
 | Saves patches | browser localStorage | app storage |
 | Exports | browser downloads | `Download/Syntholiloquy/…` |
-| Permissions | camera only when AIR CAM is on | none |
+| Permissions | camera, asked only when AIR CAM is turned on | camera, asked only when AIR CAM is turned on |
 
 ## Build, test, deploy
 

@@ -54,6 +54,8 @@ func _run() -> void:
 	_test_export_sink()
 	print("== telemetry ==")
 	await _test_telemetry()
+	print("== AIR CAM (native camera path) ==")
+	await _test_air_cam()
 	print("== main scene smoke (300 frames, no engine/script errors) ==")
 	await _test_main_scene()
 	print("\n%d passed, %d failed" % [_passes, _failures])
@@ -168,6 +170,74 @@ func _test_telemetry() -> void:
 		if e.name == "engine_error" and str(e.props.get("msg", "")).contains("telemetry_error_tap_probe"):
 			found = true
 	_check(found, "Logger tap records engine errors as engine_error events")
+
+
+func _test_air_cam() -> void:
+	var T := AirThereminTracker
+	# Camera mode choice: smallest mode >= 160x120, YUV preferred.
+	_check(T.pick_native_format([
+		{"width": 1920, "height": 1080, "format": "YUV_420_888"},
+		{"width": 176, "height": 144, "format": "YUV_420_888"},
+		{"width": 320, "height": 240, "format": "YUV_420_888"},
+	]) == 2, "camera mode: smallest 64-aligned YUV mode (320x240 over 176x144)")
+	_check(T.pick_native_format([
+		{"width": 640, "height": 480, "format": "YUV_420_888"},
+		{"width": 320, "height": 240, "format": "YUV_420_888"},
+	]) == 1, "camera mode: smallest usable YUV mode")
+	_check(T.pick_native_format([
+		{"width": 640, "height": 480, "format": "RGBA_8888"},
+		{"width": 1280, "height": 720, "format": "YUV_420_888"},
+	]) == 1, "camera mode: prefers YUV (brightness plane)")
+	_check(T.pick_native_format([{"width": 96, "height": 72, "format": "YUV_420_888"}]) == 0, "camera mode: falls back to a tiny mode")
+	_check(T.pick_native_format([]) == -1, "camera mode: none listed")
+
+	# Frame -> 24x18 brightness grid: Y plane (R8) with a bright top-left block.
+	var y_plane := Image.create(176, 132, false, Image.FORMAT_R8)
+	y_plane.fill(Color(0, 0, 0))
+	y_plane.fill_rect(Rect2i(0, 0, 44, 33), Color(1, 0, 0))
+	var g0 := T.luma_grid_from_image(y_plane, true, 0.0)
+	_check(g0.size() == T.CAM_W * T.CAM_H, "grid is 24x18")
+	_check(g0[0] > 0.9 and g0[T.CAM_W - 1] < 0.1, "Y plane: block stays top-left at 0 deg")
+	var g180 := T.luma_grid_from_image(y_plane, true, PI)
+	_check(g180[T.CAM_W * T.CAM_H - 1] > 0.9 and g180[0] < 0.1, "180 deg sensor rotation flips the frame")
+	_check(T.luma_grid_from_image(y_plane, true, PI / 2.0).size() == T.CAM_W * T.CAM_H, "90 deg rotation keeps 24x18")
+	var rgba := Image.create(160, 120, false, Image.FORMAT_RGBA8)
+	rgba.fill(Color(1, 1, 1))
+	var grgb := T.luma_grid_from_image(rgba, false, 0.0)
+	_check(absf(grgb[100] - 1.0) < 0.01, "RGB frame: white reads as full brightness")
+
+	# Motion centroid: a blob appearing top-right of the (unmirrored) frame is
+	# the user's left, so with the front-camera mirror pitch goes low.
+	var tracker := AirThereminTracker.new()
+	root.add_child(tracker)
+	var blank := PackedFloat32Array()
+	blank.resize(T.CAM_W * T.CAM_H)
+	tracker._analyze_luma(blank)
+	var moved := blank.duplicate()
+	for yy in range(2, 5):
+		for xx in range(18, 22):
+			moved[yy * T.CAM_W + xx] = 0.9
+	tracker._analyze_luma(moved)
+	_check(tracker.is_tracking, "motion between frames is tracked")
+	_check(tracker.raw_x < 0.25 and tracker.raw_y < 0.3, "centroid mirrored for the front camera (x %.2f, y %.2f)" % [tracker.raw_x, tracker.raw_y])
+
+	# No camera here: turning AIR CAM on must fall back to touch, not hang.
+	tracker.is_tracking = false
+	tracker.set_enabled(true)
+	for i in range(80):
+		tracker._process(0.05)
+	_check(tracker.using_fallback and tracker.status == AirThereminTracker.Status.FALLBACK_UNAVAILABLE, "no camera: falls back to touch (%s)" % tracker.status_message)
+	tracker.set_enabled(false)
+	_check(tracker.status == AirThereminTracker.Status.OFF and not CameraServer.monitoring_feeds, "turning off releases the camera server")
+	var tel := root.get_node_or_null("AppTelemetry")
+	var air_events: Array = []
+	if tel != null:
+		for ev in tel.get_recent_events():
+			if ev.get("name", "") == "air_cam":
+				air_events.append(ev)
+	_check(not air_events.is_empty() and air_events[-1].get("props", {}).get("source", "") == "native", "air_cam telemetry records the native fallback")
+	tracker.queue_free()
+	await process_frame
 
 
 func _test_main_scene() -> void:
