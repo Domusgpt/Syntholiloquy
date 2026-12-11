@@ -5,10 +5,13 @@
 | Target | Host | What runs there | Updated by |
 |---|---|---|---|
 | Web app | Hugging Face static Space [`gen-rl-millz/Syntholiloquy`](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy). Full-screen URL: <https://gen-rl-millz-syntholiloquy.static.hf.space> | `build/web` (Godot 4.5.2 web export, no-threads, PWA) plus `deploy/huggingface/README.md` as the Space card | tag workflow (`deploy-space` job, needs `HF_TOKEN`) or the manual steps below |
-| Android app | GitHub Releases of `Domusgpt/Syntholiloquy`. Stable link: `https://github.com/Domusgpt/Syntholiloquy/releases/latest/download/Syntholiloquy.apk` | `Syntholiloquy.apk` (release-signed), `.sha256`, `syntholiloquy-web-<version>.zip` | tag workflow (`release` job) or `gh`/API upload |
+| Android app (primary) | The same Space, under `download/`. Stable link: <https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk> | `download/Syntholiloquy.apk` (release-signed), `download/Syntholiloquy.apk.sha256` | `deploy-space` job (uploads the APK only when it carries the release certificate) or the manual steps below |
+| Android app (secondary) | GitHub Releases of `Domusgpt/Syntholiloquy` | `Syntholiloquy.apk`, `.sha256`, `syntholiloquy-web-<version>.zip` | tag workflow (`release` job), once the keystore secrets exist |
 
-The web start screen links to the "latest" APK URL, so publishing a new
-release updates the web app's download link without a web redeploy.
+The web start screen links to the stable Space APK URL (`resolve/main/…`),
+so uploading a new APK updates the download without a web redeploy. Claude
+Code cloud sessions cannot create GitHub Releases, which is why the Space is
+the primary APK host.
 
 There is no backend: the app is fully client-side. Patches persist in the
 browser (localStorage) or on the device (`user://`). Telemetry stays on the
@@ -59,8 +62,10 @@ Without the keystore variables, `build_android.sh` makes a debug-signed APK.
    `version/code` (an integer that must increase) in `export_presets.cfg`.
 2. Add a `docs/DEVLOG.md` entry.
 3. Push, then tag: `git tag v1.0.1 && git push origin v1.0.1`.
-4. CI runs tests, builds and verifies web and Android, publishes the GitHub
-   Release assets, and deploys the Space if `HF_TOKEN` is set.
+4. CI runs tests and builds and verifies web and Android. If the keystore
+   secrets are set, it publishes the GitHub Release assets. If `HF_TOKEN` is
+   set, it deploys the Space (web build, plus the APK when it is
+   release-signed).
 
 ## Manual Space deploy (no HF_TOKEN in CI)
 
@@ -68,9 +73,15 @@ With the `huggingface_hub` CLI logged in as the Space owner:
 
 ```bash
 ./tools/build_web.sh
+SYNTHOLILOQUY_KEYSTORE=… SYNTHOLILOQUY_KEYSTORE_PASSWORD=… ./tools/build_android.sh
 cp deploy/huggingface/README.md build/web/README.md
+mkdir -p build/web/download
+cp build/android/Syntholiloquy.apk build/android/Syntholiloquy.apk.sha256 build/web/download/
 hf upload gen-rl-millz/Syntholiloquy build/web . --repo-type space
 ```
+
+`build/web/download/` sits outside the PWA's precache list, so the 55 MB APK
+is never pulled into the offline cache.
 
 Then verify the live copy:
 `node tools/verify/verify_web.mjs --url https://gen-rl-millz-syntholiloquy.static.hf.space/`.

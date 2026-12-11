@@ -3,7 +3,7 @@
 #
 # Env (all optional):
 #   GODOT               Godot 4.5.x editor binary            (default: godot)
-#   APK_URL             link shown on the start screen       (default: latest GitHub release APK)
+#   APK_URL             link shown on the start screen       (default: APK hosted on the HF Space)
 #   SOURCE_URL          source link on the start screen      (default: GitHub repo)
 #   SITE_URL            public URL ending in "/", for og:url/og:image (default: Hugging Face Space)
 #   TELEMETRY_ENDPOINT  HTTPS endpoint for sendBeacon; empty keeps telemetry on-device (default: empty)
@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 GODOT="${GODOT:-godot}"
 REPO_URL="https://github.com/Domusgpt/Syntholiloquy"
-APK_URL="${APK_URL:-$REPO_URL/releases/latest/download/Syntholiloquy.apk}"
+APK_URL="${APK_URL:-https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk}"
 SOURCE_URL="${SOURCE_URL:-$REPO_URL}"
 SITE_URL="${SITE_URL:-https://gen-rl-millz-syntholiloquy.static.hf.space/}"
 TELEMETRY_ENDPOINT="${TELEMETRY_ENDPOINT:-}"

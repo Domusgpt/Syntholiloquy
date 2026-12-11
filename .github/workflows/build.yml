@@ -2,7 +2,8 @@ name: build
 
 # Tests, builds and verifies Syntholiloquy for Web and Android.
 # Tags v* additionally publish a GitHub Release (APK + web zip) and, if the
-# HF_TOKEN secret exists, deploy the web build to the Hugging Face Space.
+# HF_TOKEN secret exists, deploy the web build and the APK (download/) to the
+# Hugging Face Space.
 #
 # Optional repository secrets:
 #   ANDROID_KEYSTORE_BASE64    base64 of the release keystore (PKCS12/JKS)
@@ -205,21 +206,28 @@ jobs:
 
   deploy-space:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [web]
+    needs: [web, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: syntholiloquy-web
           path: dist
-      - name: Deploy to Hugging Face Space
+          merge-multiple: true
+      - name: Deploy to Hugging Face Space (web build + release-signed APK)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${HF_TOKEN}" ]; then echo "HF_TOKEN not set; skipping Space deploy"; exit 0; fi
+          if [ -z "${HF_TOKEN}" ]; then echo "::warning title=Space not deployed::HF_TOKEN secret not set."; exit 0; fi
           pip install --quiet "huggingface_hub>=0.34"
           mkdir site && unzip -q dist/syntholiloquy-web-*.zip -d site
           cp deploy/huggingface/README.md site/README.md
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if "$BT/apksigner" verify --print-certs dist/Syntholiloquy.apk | grep -q "certificate SHA-256 digest: ${RELEASE_CERT_SHA256}$"; then
+            mkdir site/download
+            cp dist/Syntholiloquy.apk dist/Syntholiloquy.apk.sha256 site/download/
+          else
+            echo "::warning title=APK not deployed::APK is not release-signed; the Space keeps its current APK."
+          fi
           hf upload "$HF_SPACE" site . --repo-type space --commit-message "Deploy ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"

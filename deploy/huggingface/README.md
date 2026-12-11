@@ -26,8 +26,10 @@ sequencer, launch pads, live MIDI recording and WAV stem export.
 **Play full-screen:** https://gen-rl-millz-syntholiloquy.static.hf.space
 (best on a desktop browser or a phone in landscape; headphones recommended).
 
-**Android app:** download the APK from the
-[latest GitHub release](https://github.com/Domusgpt/Syntholiloquy/releases/latest).
+**Android app (7.0+, arm64/armv7):** [download Syntholiloquy.apk](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk)
+([SHA-256](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk.sha256)).
+Release-signed, no permissions; signing certificate SHA-256
+`7f795abb042e1d71a4e60c5a110b7997b7dff6780311ccad7d2d3dead336d980`.
 
 **Source, build and deployment docs:** https://github.com/Domusgpt/Syntholiloquy
 

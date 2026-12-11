@@ -99,7 +99,7 @@ func _start_camera_request() -> void:
 	if not OS.has_feature("web"):
 		status = Status.FALLBACK_UNAVAILABLE
 		using_fallback = true
-		status_message = "NO CAM (DESKTOP) · HOVER / TOUCH FALLBACK"
+		status_message = "AIR CAM IS WEB-ONLY · HOVER / TOUCH FALLBACK"
 		return
 
 	var nav: Variant = JavaScriptBridge.get_interface("navigator")

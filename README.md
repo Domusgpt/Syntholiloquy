@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://gen-rl-millz-syntholiloquy.static.hf.space"><b>▶ Play in the browser</b></a> ·
-  <a href="https://github.com/Domusgpt/Syntholiloquy/releases/latest/download/Syntholiloquy.apk"><b>⬇ Android APK</b></a> ·
+  <a href="https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk"><b>⬇ Android APK</b></a> ·
   <a href="https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy">Hugging Face Space</a>
 </p>
 
@@ -47,7 +47,7 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 
 | | Web | Android |
 |---|---|---|
-| Delivery | static Hugging Face Space (PWA, installable) | signed APK on GitHub Releases |
+| Delivery | static Hugging Face Space (PWA, installable) | release-signed APK, served from the same Space (`download/`) |
 | Requirements | WebGL 2 browser (Chrome, Edge, Firefox, Safari 16.4+) | Android 7.0+ (API 24), arm64 or armv7 |
 | Saves patches | browser localStorage | app storage |
 | Exports | browser downloads | `Download/Syntholiloquy/…` |
@@ -63,7 +63,8 @@ node tools/verify/verify_web.mjs                        # 20 Chromium E2E checks
 ```
 
 CI (`.github/workflows/build.yml`) runs all of the above on every push. Tags
-`v*` publish a GitHub Release and deploy the Space. See
+`v*` deploy the Space (web build + APK) and publish a GitHub Release once the
+signing and `HF_TOKEN` secrets are set. See
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for hosts, signing and the release
 checklist.
 

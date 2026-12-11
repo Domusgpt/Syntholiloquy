@@ -41,4 +41,4 @@ rm -f "$OUT/.export.log"
 
 BT="$(ls -d "${ANDROID_HOME:-/opt/android-sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using|Signer #1 certificate (DN|SHA-256)" || true
-sha256sum "$APK" | tee "$APK.sha256"
+(cd "$OUT" && sha256sum "$(basename "$APK")") | tee "$APK.sha256"   # "<hash>  Syntholiloquy.apk": works with sha256sum -c next to the APK
