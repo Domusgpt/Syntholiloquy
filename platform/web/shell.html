@@ -70,7 +70,7 @@ body {
 	text-align: center;
 }
 .mark { width: clamp(84px, 22vmin, 148px); height: auto; filter: drop-shadow(0 0 18px rgba(26,235,255,0.35)); }
-.mark .wave { stroke-dasharray: 420; stroke-dashoffset: 420; animation: draw 1.6s ease-out 0.15s forwards, breathe 3.2s ease-in-out 1.8s infinite; }
+.mark .wave { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.6s ease-out 0.15s forwards, breathe 3.2s ease-in-out 1.8s infinite; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes breathe { 50% { opacity: 0.72; } }
 
@@ -106,7 +106,7 @@ h1 {
 	animation: pulse 2.4s ease-in-out infinite;
 }
 #start:hover { filter: brightness(1.08); }
-#start:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+#start:focus-visible { outline: 2px solid rgba(255,255,255,0.55); outline-offset: 5px; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 1px rgba(255,255,255,0.25) inset, 0 0 40px rgba(26,235,255,0.65), 0 0 90px rgba(138,92,255,0.35); } }
 
 .hint { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: 0.05em; }
@@ -169,7 +169,7 @@ $GODOT_HEAD_INCLUDE
 			</defs>
 			<g fill="none" stroke-linecap="round" stroke-linejoin="round">
 				<path stroke="url(#bm-ring)" stroke-width="22" d="M256 92 C352 92 428 162 428 252 C428 342 352 412 256 412 C230 412 205 407 183 398 L112 428 L128 360 C100 332 84 294 84 252 C84 162 160 92 256 92 Z"/>
-				<path class="wave" stroke="url(#bm-wave)" stroke-width="17" d="M148 256 C160 232 172 232 184 256 C196 309 208 309 220 256 C232 173 244 173 256 256 C268 339 280 339 292 256 C304 203 316 203 328 256 C340 280 352 280 364 256"/>
+				<path class="wave" pathLength="1" stroke="url(#bm-wave)" stroke-width="17" d="M148 256 C160 232 172 232 184 256 C196 309 208 309 220 256 C232 173 244 173 256 256 C268 339 280 339 292 256 C304 203 316 203 328 256 C340 280 352 280 364 256"/>
 			</g>
 		</svg>
 		<h1 id="boot-title">SYNTHOLILOQUY</h1>

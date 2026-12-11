@@ -1,0 +1,139 @@
+# Syntholiloquy dev log
+
+Newest entries at the bottom. All times are UTC.
+
+| Field | Value |
+| --- | --- |
+| Branch | `claude/funny-goldberg-wize6z` |
+| Session | `session_01Uqrwab8w4dockVnf6sfhsS` (Claude Code, cloud) |
+| App version | 1.0.0 (Android versionCode 1) |
+| Engine | Godot 4.5.2-stable, GL Compatibility renderer |
+
+## Track
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Unpack upload zip, import source unmodified | done | `d5a8607` |
+| Rebrand to Syntholiloquy (name, title, icons, splash, file names) | done | `a7a933a` |
+| Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
+| Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
+| Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
+| Headless test suite | done, 27/27 | `tests/run_tests.gd` |
+| Chromium end-to-end verifier | done, 20/20 | `tools/verify/verify_web.mjs` |
+| CI: test, build, verify, release, Space deploy | written | `.github/workflows/build.yml` |
+| Web app live on a Hugging Face Space | see the 20:10 entry and later | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Signed APK on a GitHub Release | see the 20:10 entry and later | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| APK run on a real device or emulator | **not done** (no emulator here) | open |
+| CI signing and Space secrets | **needs the repo owner** | [DEPLOYMENT.md](DEPLOYMENT.md#signing) |
+
+---
+
+### 2026-12-11 19:25 — Session start
+
+- The repo held only `neon-wave-synth-…zip`: a Godot 4.5 project exported
+  from Pillowfort, called "Neon Wave Synth". The request was to ship it as
+  **Syntholiloquy**, both as a web app and as an Android APK.
+- Set up the toolchain in the container:
+  - Godot 4.5.2-stable editor and export templates, with SHA-512 checked
+    against the official `SHA512-SUMS.txt`
+  - Android SDK: build-tools 35.0.1 and platform android-35
+  - JDK 21
+- Baseline check: the original project runs 600 headless frames with no
+  errors.
+
+### 2026-12-11 19:30 — Baseline import (`d5a8607`)
+
+- Committed the zip contents unmodified, so later diffs show exactly what
+  changed.
+- Dropped the editor cache (`.godot/`) and the zip from the tree. The zip is
+  still in `main`'s history.
+
+### 2026-12-11 19:56 — Platform work (`a7a933a`)
+
+What the Pillowfort export assumed, and what replaced it:
+
+| Area | Before | After |
+| --- | --- | --- |
+| Storage | `window.pillowfortGodotBridge` from the Pillowfort host page; silently no-op elsewhere | Web: the shell page provides the same bridge on `localStorage` (prefix `syntholiloquy:v1:`). Native: a local backend in `user://pillowfort_storage.json` with the same limits (64 KB/key, 64 keys, 256 KB), atomic writes, and auto-save on pause/back/close/blur |
+| MIDI/WAV export | browser download only; native wrote to `user://` with no feedback | `ExportSink`: web download; Android writes to `Download/Syntholiloquy/…` with app-dir and `user://` fallbacks, and the status line says where |
+| Audio | generator streams played as web "samples" (console warnings, inherited bug) | `PLAYBACK_TYPE_STREAM` on both engines, plus an underrun counter |
+| Sensors | Godot 4.5 disables them by default, so tilt control was dead | accelerometer, gravity and gyroscope enabled |
+| Page shell | none | branded boot screen, tap-to-start audio unlock, fullscreen and landscape lock on phones, a rotate hint, an error card, CSP, a PWA, and `window.syntholiloquy.diagnostics()` |
+| Telemetry | none | `AppTelemetry`, covering session, health, errors (via the Godot 4.5 `Logger`), exports and lifecycle. Web events go to the page and native events to rotated JSONL. Nothing leaves the device by default |
+| Branding | Pillowfort defaults | the mark (bubble ring + swelling sine), with all icon sizes rendered from SVG: web, PWA, Android adaptive and monochrome, and an OG card |
+
+Export presets:
+
+- **Web:** single-threaded build, so no COOP/COEP headers are needed and any
+  static host works.
+- **Android:**
+  - prebuilt template (no Gradle), arm64-v8a and armeabi-v7a
+  - minSdk 24, target 35, landscape
+  - no permissions, audio app category
+  - v2 and v3 signing
+
+### 2026-12-11 20:00 — Docs, CI, red-team fixes
+
+Docs:
+
+- README
+- THIRD_PARTY_NOTICES
+- PRIVACY
+- DEPLOYMENT
+- VISUAL_CODEX_ENTRY: a proposed entry for the visual codex, since that skill
+  is not available in this session
+- this log
+
+Screenshots in `docs/screenshots/`, captured by the verifier with `--shots`.
+
+CI (`build.yml`):
+
+- Every run: Godot toolchain (cached and SHA-512 checked) → headless tests →
+  web build and Chromium verify → Android build.
+- On `v*` tags only:
+  - GitHub Release assets
+  - Hugging Face Space deploy, if the `HF_TOKEN` secret exists
+  - the APK is published only when its certificate SHA-256 matches the
+    release key
+
+Fixes found while checking the work:
+
+- Build output under `build/` was being imported into the APK. Fixed with
+  `.gdignore` files for `build/`, `platform/`, `docs/` and `deploy/`, plus
+  export filters. The APK went from 56.3 to 55.2 MB with no stray files.
+- Dropped the x86_64 ABI. The APK went from 81.7 to 55.2 MB, and phones and
+  ARM Chromebooks are unaffected.
+- The waveform on the start screen was cut off by its dash length. Fixed with
+  `pathLength="1"`.
+- The OG card's fonts did not load, and its title overflowed.
+- The verifier used zero-length taps on phones, which play no sound. It now
+  holds touches through the DevTools protocol.
+- README key map corrected against the code:
+  - `A`–`K` play notes on Synth
+  - launch pads are `1–4 / Q–R / A–F / Z–V`
+- Release job: if the APK is debug-signed (no keystore secret), it warns and
+  publishes nothing instead of failing. A wrong key fails the job.
+
+Checks on the final tree:
+
+- `godot -s res://tests/run_tests.gd`: **27 passed, 0 failed**.
+- `node tools/verify/verify_web.mjs` (Chromium, 1x): **20 passed, 0 failed**.
+  - Desktop:
+    - engine at the start gate in 3.5 s
+    - synth peak 0.111
+    - drums 0.358
+    - launch pads 0.113
+    - MIDI download `syntholiloquy_live_118bpm_01.mid` (741 bytes, valid
+      `MThd`)
+    - patch persisted across reload (4750 bytes)
+    - no CSP violations, no console errors, service worker registered
+  - Phone landscape: held-touch peak 0.122.
+  - Phone portrait: rotate hint shown, held-touch peak 0.147.
+- APK checks:
+  - `apksigner` v2+v3 verified; cert `CN=Syntholiloquy, OU=Android,
+    O=Domusgpt`, SHA-256 `7f795abb…d336d980`
+  - `aapt2` reports:
+    - package `com.domusgpt.syntholiloquy`, versionCode 1, versionName 1.0.0
+    - minSdk 24, target 35, label Syntholiloquy
+    - native code arm64-v8a and armeabi-v7a
+    - no `uses-permission`, `allowBackup=false`

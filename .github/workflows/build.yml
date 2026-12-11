@@ -1,0 +1,225 @@
+name: build
+
+# Tests, builds and verifies Syntholiloquy for Web and Android.
+# Tags v* additionally publish a GitHub Release (APK + web zip) and, if the
+# HF_TOKEN secret exists, deploy the web build to the Hugging Face Space.
+#
+# Optional repository secrets:
+#   ANDROID_KEYSTORE_BASE64    base64 of the release keystore (PKCS12/JKS)
+#   ANDROID_KEYSTORE_PASSWORD  its store/key password
+#   ANDROID_KEY_ALIAS          key alias (default: syntholiloquy)
+#   HF_TOKEN                   Hugging Face write token for the Space
+# Without the keystore secrets, CI builds a debug-signed APK; tag runs then
+# leave the GitHub Release untouched (warning, not failure). A release APK is
+# only published when its certificate matches RELEASE_CERT_SHA256, so a wrong
+# key can never ship an APK that cannot update existing installs.
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.5.2
+  GODOT_RELEASE: 4.5.2-stable
+  HF_SPACE: gen-rl-millz/Syntholiloquy
+  RELEASE_CERT_SHA256: 7f795abb042e1d71a4e60c5a110b7997b7dff6780311ccad7d2d3dead336d980
+
+jobs:
+  godot:
+    name: Godot toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ~/godot-toolchain
+          key: godot-${{ env.GODOT_RELEASE }}-web-android-v1
+      - name: Download and verify Godot + templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-toolchain && cd ~/godot-toolchain
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}"
+          curl -fsSLo SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+          for f in "Godot_v${GODOT_RELEASE}_linux.x86_64.zip" "Godot_v${GODOT_RELEASE}_export_templates.tpz"; do
+            curl -fsSLo "$f" "$base/$f"
+            grep " $f\$" SHA512-SUMS.txt | sha512sum -c -
+          done
+          unzip -q "Godot_v${GODOT_RELEASE}_linux.x86_64.zip" && mv "Godot_v${GODOT_RELEASE}_linux.x86_64" godot
+          mkdir templates
+          unzip -q -j "Godot_v${GODOT_RELEASE}_export_templates.tpz" 'templates/web_nothreads_*' 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d templates
+          rm -f ./*.zip ./*.tpz
+
+  test:
+    needs: godot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/godot-toolchain
+          key: godot-${{ env.GODOT_RELEASE }}-web-android-v1
+          fail-on-cache-miss: true
+      - name: Headless test suite
+        run: |
+          set -euo pipefail
+          G=~/godot-toolchain/godot
+          $G --headless --path . --import >/dev/null 2>&1 || true
+          $G --headless --path . --import
+          $G --headless --path . -s res://tests/run_tests.gd
+
+  web:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/godot-toolchain
+          key: godot-${{ env.GODOT_RELEASE }}-web-android-v1
+          fail-on-cache-miss: true
+      - name: Install export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cp ~/godot-toolchain/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+      - name: Build web
+        env:
+          GODOT: /home/runner/godot-toolchain/godot
+        run: ./tools/build_web.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify in Chromium (audio, storage, telemetry, MIDI export)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1
+          npx playwright install --with-deps chromium
+          node tools/verify/verify_web.mjs
+      - name: Package
+        run: |
+          VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
+          (cd build/web && zip -qr "../syntholiloquy-web-${VERSION}.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syntholiloquy-web
+          path: build/syntholiloquy-web-*.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-verify-report
+          path: tools/verify/artifacts/
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/godot-toolchain
+          key: godot-${{ env.GODOT_RELEASE }}-web-android-v1
+          fail-on-cache-miss: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android SDK + Godot editor settings
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cp ~/godot-toolchain/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;35.0.1" "platforms;android-35" >/dev/null
+          # First editor run creates editor settings (and a debug keystore); then point them at the SDK/JDK.
+          ~/godot-toolchain/godot --headless --editor --path . --quit >/dev/null 2>&1 || true
+          ES=$(ls ~/.config/godot/editor_settings-4*.tres)
+          sed -i "s#^export/android/android_sdk_path = .*#export/android/android_sdk_path = \"$ANDROID_HOME\"#" "$ES"
+          grep -q '^export/android/android_sdk_path' "$ES" || echo "export/android/android_sdk_path = \"$ANDROID_HOME\"" >> "$ES"
+          sed -i "s#^export/android/java_sdk_path = .*#export/android/java_sdk_path = \"$JAVA_HOME\"#" "$ES"
+      - name: Build APK
+        env:
+          GODOT: /home/runner/godot-toolchain/godot
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SYNTHOLILOQUY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SYNTHOLILOQUY_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'syntholiloquy' }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "${KEYSTORE_B64}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export SYNTHOLILOQUY_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          fi
+          ./tools/build_android.sh
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syntholiloquy-android
+          path: |
+            build/android/Syntholiloquy.apk
+            build/android/Syntholiloquy.apk.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [web, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check APK signing certificate
+        id: sig
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs dist/Syntholiloquy.apk | tee certs.txt
+          if grep -q "certificate SHA-256 digest: ${RELEASE_CERT_SHA256}$" certs.txt; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif grep -q "CN=Android Debug" certs.txt; then
+            echo "::warning title=Release not published::APK is debug-signed. Add the ANDROID_KEYSTORE_* secrets to publish release assets from CI."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=Wrong signing key::APK certificate does not match RELEASE_CERT_SHA256; refusing to publish."
+            exit 1
+          fi
+      - name: Publish GitHub Release assets
+        if: steps.sig.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Syntholiloquy ${TAG#v}" --notes "See docs/DEVLOG.md for changes."
+          gh release upload "$TAG" dist/Syntholiloquy.apk dist/Syntholiloquy.apk.sha256 dist/syntholiloquy-web-*.zip --clobber
+
+  deploy-space:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: syntholiloquy-web
+          path: dist
+      - name: Deploy to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN}" ]; then echo "HF_TOKEN not set; skipping Space deploy"; exit 0; fi
+          pip install --quiet "huggingface_hub>=0.34"
+          mkdir site && unzip -q dist/syntholiloquy-web-*.zip -d site
+          cp deploy/huggingface/README.md site/README.md
+          hf upload "$HF_SPACE" site . --repo-type space --commit-message "Deploy ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"

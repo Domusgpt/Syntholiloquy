@@ -1,0 +1,97 @@
+<p align="center">
+  <img src="assets/branding/icon_192.png" width="96" height="96" alt="Syntholiloquy icon">
+</p>
+
+<h1 align="center">Syntholiloquy</h1>
+
+<p align="center">
+  A gesture-driven neon synthesizer workstation: an expressive synth surface, drum machine, step sequencer and launch pads, with live MIDI recording and WAV stem export.
+</p>
+
+<p align="center">
+  <a href="https://gen-rl-millz-syntholiloquy.static.hf.space"><b>▶ Play in the browser</b></a> ·
+  <a href="https://github.com/Domusgpt/Syntholiloquy/releases/latest/download/Syntholiloquy.apk"><b>⬇ Android APK</b></a> ·
+  <a href="https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy">Hugging Face Space</a>
+</p>
+
+![Synth surface](docs/screenshots/synth.webp)
+
+| Beat pad | Sequencer | Launch pads |
+|---|---|---|
+| ![Beat pad](docs/screenshots/beat-pad.webp) | ![Sequencer](docs/screenshots/sequencer.webp) | ![Launch pads](docs/screenshots/launch-pads.webp) |
+
+## Features
+
+- **Synth surface**: touch or mouse anywhere to play. Pitch runs across the
+  surface and expression vertically, with multi-touch. Modes: theremin, laser
+  harp, XY performance pad, drone, arpeggiator and chord modes, scale lock
+  (free / pentatonic / minor / major / phrygian).
+- **Sound design**: 164-patch browsable bank plus user presets and favourites;
+  oscillators (sine, triangle, saw, square, FM), filter with envelope, two
+  LFOs, chorus, reverb presets, tempo-synced ping-pong delay, sidechain,
+  master tube drive and limiter. MORPH turns a typed mood into a patch.
+- **Beat pad**: pattern drum machine (wave, house, break, trap, electro,
+  ambient, techno, DnB), kits, swing, humanize, XY filter, tap tempo.
+- **Sequencer and launch pads**: step sequencer with export, and a 16-pad
+  launch matrix of chords, progressions and loops with bar quantize.
+- **Capture**: live multi-track MIDI recording (synth, drums, pitch bend,
+  CC) and stem export (lead / bass / drums / pads WAV + MIDI).
+- **Motion**: tilt control on phones (gyro). On web, AIR CAM motion tracking
+  uses the front camera.
+
+Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Launch ·
+`1`–`6` drums on Beat · `1–4 / Q–R / A–F / Z–V` the 16 launch pads ·
+`F9` MIDI record · `F10` MIDI export.
+
+## Platforms
+
+| | Web | Android |
+|---|---|---|
+| Delivery | static Hugging Face Space (PWA, installable) | signed APK on GitHub Releases |
+| Requirements | WebGL 2 browser (Chrome, Edge, Firefox, Safari 16.4+) | Android 7.0+ (API 24), arm64 or armv7 |
+| Saves patches | browser localStorage | app storage |
+| Exports | browser downloads | `Download/Syntholiloquy/…` |
+| Permissions | camera only when AIR CAM is on | none |
+
+## Build, test, deploy
+
+```bash
+godot --headless --path . -s res://tests/run_tests.gd   # 27 headless checks
+./tools/build_web.sh                                    # -> build/web
+node tools/verify/verify_web.mjs                        # 20 Chromium E2E checks (audio metered)
+./tools/build_android.sh                                # -> build/android/Syntholiloquy.apk
+```
+
+CI (`.github/workflows/build.yml`) runs all of the above on every push. Tags
+`v*` publish a GitHub Release and deploy the Space. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for hosts, signing and the release
+checklist.
+
+## Architecture
+
+Godot 4.5 (GL Compatibility renderer). The DSP runs in GDScript and streams
+through `AudioStreamGenerator`s with an adaptive buffer lead. The original
+game code is untouched apart from the fixes listed in the dev log. A thin
+platform layer makes it run outside the Pillowfort host:
+
+| Piece | Role |
+|---|---|
+| `platform/web/shell.html` | web host: branded loader, tap-to-play audio unlock, the `pillowfortGodotBridge` storage contract on localStorage, telemetry sink, CSP |
+| `pillowfort/storage.gd` | storage singleton; adds a local JSON backend with the same limits and auto-save contract on native |
+| `scripts/export_sink.gd` | single owner for MIDI/WAV output (download on web, `Download/` on Android) |
+| `app/telemetry.gd` | privacy-first diagnostics (session, health, engine errors). See [docs/PRIVACY.md](docs/PRIVACY.md) |
+| `tools/` | build scripts, Chromium verifier, icon/social-card renderer |
+
+## Docs
+
+- [docs/DEVLOG.md](docs/DEVLOG.md): timestamped development log
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): hosts, signing, releases
+- [docs/PRIVACY.md](docs/PRIVACY.md): telemetry and local data
+- [docs/VISUAL_CODEX_ENTRY.md](docs/VISUAL_CODEX_ENTRY.md): the "Neon Void" style spec for reuse
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): engine, fonts and tool licenses
+
+## License
+
+The application code in this repository has no license file yet, so all
+rights are reserved by the owner. Third-party components keep their own
+licenses (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
