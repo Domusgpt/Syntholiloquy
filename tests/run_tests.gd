@@ -339,6 +339,13 @@ func _mic_music_run(mic: MicAudioAnalyzer, music: AudioStreamWAV, fps: int, min_
 	mic._reset_analysis_state()
 	mic.enabled = true
 	mic._begin_native_capture(music)
+	# The headless audio driver does not play in exact real time (its rate
+	# differs by machine), and the analyzer measures tempo in real time: report
+	# how fast the music actually played.
+	var player: AudioStreamPlayer = mic._native_player
+	await process_frame
+	var u0 := Time.get_ticks_usec()
+	var p0 := player.get_playback_position() + AudioServer.get_time_since_last_mix()
 	var t0 := Time.get_ticks_msec()
 	var lock_s := -1.0
 	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
@@ -348,9 +355,10 @@ func _mic_music_run(mic: MicAudioAnalyzer, music: AudioStreamWAV, fps: int, min_
 			lock_s = (Time.get_ticks_msec() - t0) / 1000.0
 		if tempo_done and mic.detected_root >= 0 and Time.get_ticks_msec() - t0 > int(min_s * 1000.0):
 			break
+	var rate := (player.get_playback_position() + AudioServer.get_time_since_last_mix() - p0) / ((Time.get_ticks_usec() - u0) / 1e6)
 	Engine.max_fps = 0
 	mic.key_locked.disconnect(cb)
-	return {"bpm": mic.detected_bpm, "root": mic.detected_root, "scale": mic.detected_scale, "key_changes": keys.size(),
+	return {"rate": rate, "bpm": mic.detected_bpm, "root": mic.detected_root, "scale": mic.detected_scale, "key_changes": keys.size(),
 		"fps_ok": mic.tempo_frame_rate_ok, "badge": mic.get_lock_badge_text(), "lock_s": lock_s}
 
 
@@ -406,8 +414,9 @@ func _test_mic_sync() -> void:
 		var fps: int = track[1]
 		var r := await _mic_music_run(mic, _music_loop(bpm, 24.0), fps, 12.0 if fps >= 15 else 8.0)
 		var tag := "%d BPM track at %d fps" % [int(bpm), fps]
+		var played := bpm * float(r.rate)
 		if fps >= 15:
-			_check(absf(float(r.bpm) - bpm) <= 2.0, "MIC tempo, %s: %.0f BPM (locked after %.1f s)" % [tag, float(r.bpm), float(r.lock_s)])
+			_check(absf(float(r.rate) - 1.0) < 0.05 and absf(float(r.bpm) - played) <= 2.0, "MIC tempo, %s: %.0f BPM for %.1f as played (audio clock x%.3f; locked after %.1f s)" % [tag, float(r.bpm), played, float(r.rate), float(r.lock_s)])
 		else:
 			_check(float(r.bpm) == 0.0 and not bool(r.fps_ok) and String(r.badge).contains("15+ FPS"), "MIC tempo, %s: withheld, says so (%s)" % [tag, r.badge])
 		_check(int(r.root) >= 0 and M.scale_pitch_mask(int(r.root), int(r.scale)) == a_minor, "MIC key, %s: %s %s has the notes of A minor" % [tag, SynthPresets.NOTE_NAMES[maxi(int(r.root), 0)], SynthPresets.SCALE_NAMES[int(r.scale)]])
