@@ -28,14 +28,41 @@ const PARAM_DEFS := [
 	{"id": SynthEngine.XyParam.UNISON_DETUNE, "name": "UNISON DETUNE", "short": "DETUNE", "min_lbl": "TIGHT","max_lbl": "SUPER"},
 ]
 
+enum PadMode {
+	AXES = 0,
+	PRESET_MORPH = 1,
+}
+
+const MORPH_Y_DEFS := [
+	{"id": SynthEngine.MorphYTarget.BRIGHTNESS,    "name": "BRIGHTNESS",     "short": "BRIGHT", "min_lbl": "DARK",  "max_lbl": "OPEN"},
+	{"id": SynthEngine.MorphYTarget.RESONANCE,     "name": "RESONANCE",      "short": "RES",    "min_lbl": "FLAT",  "max_lbl": "ACID"},
+	{"id": SynthEngine.MorphYTarget.REVERB_DEPTH,  "name": "REVERB DEPTH",   "short": "REVERB", "min_lbl": "DRY",   "max_lbl": "VAST"},
+	{"id": SynthEngine.MorphYTarget.ECHO_MIX,      "name": "ECHO MIX",       "short": "ECHO",   "min_lbl": "DRY",   "max_lbl": "DUB"},
+	{"id": SynthEngine.MorphYTarget.DRIVE_WARMTH,  "name": "DRIVE / WARMTH", "short": "DRIVE",  "min_lbl": "CLEAN", "max_lbl": "SAT"},
+	{"id": SynthEngine.MorphYTarget.STEREO_WIDTH,  "name": "STEREO WIDTH",   "short": "WIDTH",  "min_lbl": "MONO",  "max_lbl": "ULTRA"},
+	{"id": SynthEngine.MorphYTarget.LFO_RATE,      "name": "LFO RATE",       "short": "LFO HZ", "min_lbl": "SLOW",  "max_lbl": "FAST"},
+	{"id": SynthEngine.MorphYTarget.UNISON_DETUNE, "name": "UNISON DETUNE",  "short": "DETUNE", "min_lbl": "TIGHT", "max_lbl": "SUPER"},
+]
+
 var synth_engine: SynthEngine
 var beat_engine: BeatEngine
 var loop_recorder: LoopRecorder
 var accent_color: Color = Color(0.10, 0.92, 1.0)
 
+var pad_mode: int = PadMode.AXES
 var x_param: int = SynthEngine.XyParam.FILTER_CUTOFF
 var y_param: int = SynthEngine.XyParam.RESONANCE
 var latch_enabled: bool = false
+
+# Preset Morph (State A <-> State B) metadata & persistent position
+var morph_y_target: int = SynthEngine.MorphYTarget.BRIGHTNESS
+var morph_preset_a_name: String = "Cyberpunk Bass"
+var morph_preset_a_cat: String = "BASS"
+var morph_preset_a_color: Color = Color(0.10, 0.92, 1.0)
+var morph_preset_b_name: String = "Ambient Pad"
+var morph_preset_b_cat: String = "PAD"
+var morph_preset_b_color: Color = Color(1.0, 0.22, 0.78)
+var morph_anchor: Vector2 = Vector2(0.5, 0.5)
 
 # Smooth composite output
 var composite_x: float = 0.5
@@ -83,6 +110,30 @@ static func get_param_def(param_id: int) -> Dictionary:
 	return PARAM_DEFS[0]
 
 
+static func get_morph_y_def(target_id: int) -> Dictionary:
+	for d in MORPH_Y_DEFS:
+		if int(d["id"]) == target_id:
+			return d
+	return MORPH_Y_DEFS[0]
+
+
+static func format_morph_y_value(target_id: int, norm_val: float) -> String:
+	var n := clampf(norm_val, 0.0, 1.0)
+	match target_id:
+		SynthEngine.MorphYTarget.BRIGHTNESS:
+			var pct := int(round((n - 0.5) * 200.0))
+			if absi(pct) <= 2:
+				return "0%"
+			return "%+d%%" % pct
+		SynthEngine.MorphYTarget.STEREO_WIDTH:
+			return "%d%%" % int(round(n * 200.0))
+		SynthEngine.MorphYTarget.LFO_RATE:
+			var rate := 0.5 * pow(32.0, n)
+			return "%.1fHz" % rate
+		_:
+			return "%d%%" % int(round(n * 100.0))
+
+
 static func format_param_value(param_id: int, norm_val: float) -> String:
 	var n := clampf(norm_val, 0.0, 1.0)
 	match param_id:
@@ -103,6 +154,46 @@ static func format_param_value(param_id: int, norm_val: float) -> String:
 			return "%+.1fst" % semi
 		_:
 			return "%d%%" % int(round(n * 100.0))
+
+
+func set_pad_mode(mode: int) -> void:
+	pad_mode = clampi(mode, PadMode.AXES, PadMode.PRESET_MORPH)
+	if pad_mode == PadMode.PRESET_MORPH:
+		composite_x = morph_anchor.x
+		composite_y = morph_anchor.y
+	_push_morph_to_synth()
+	queue_redraw()
+
+
+func set_morph_y_target(target_id: int) -> void:
+	morph_y_target = clampi(target_id, 0, MORPH_Y_DEFS.size() - 1)
+	_push_morph_to_synth()
+	queue_redraw()
+
+
+func set_morph_presets_meta(name_a: String, cat_a: String, col_a: Color, name_b: String, cat_b: String, col_b: Color) -> void:
+	morph_preset_a_name = name_a
+	morph_preset_a_cat = cat_a
+	morph_preset_a_color = col_a
+	morph_preset_b_name = name_b
+	morph_preset_b_cat = cat_b
+	morph_preset_b_color = col_b
+	# Ensure A and B hues stay visually distinct on the pad
+	var va := Vector3(morph_preset_a_color.r, morph_preset_a_color.g, morph_preset_a_color.b)
+	var vb := Vector3(morph_preset_b_color.r, morph_preset_b_color.g, morph_preset_b_color.b)
+	if va.distance_to(vb) < 0.22:
+		morph_preset_a_color = Color(0.10, 0.92, 1.0)
+		morph_preset_b_color = Color(1.0, 0.22, 0.78)
+	queue_redraw()
+
+
+func set_morph_position(nx: float, ny: float) -> void:
+	morph_anchor = Vector2(clampf(nx, 0.0, 1.0), clampf(ny, 0.0, 1.0))
+	if pad_mode == PadMode.PRESET_MORPH and get_active_puck_count() == 0:
+		composite_x = morph_anchor.x
+		composite_y = morph_anchor.y
+		_push_morph_to_synth()
+	queue_redraw()
 
 
 func set_axes(new_x: int, new_y: int) -> void:
@@ -131,6 +222,10 @@ func clear_all_pucks() -> void:
 	_pucks.clear()
 	_touch_to_puck.clear()
 	_mouse_puck_uid = -1
+	if pad_mode == PadMode.PRESET_MORPH:
+		morph_anchor = Vector2(0.5, 0.5)
+		composite_x = 0.5
+		composite_y = 0.5
 	_push_morph_to_synth()
 	queue_redraw()
 
@@ -263,7 +358,7 @@ func _spawn_or_grab_puck(pointer_id: String, local_pos: Vector2, allow_double_ta
 
 	var uid := _next_puck_uid
 	_next_puck_uid += 1
-	var col: Color = SynthPresets.VOICE_COLORS[_color_seq % SynthPresets.VOICE_COLORS.size()]
+	var col: Color = morph_preset_a_color.lerp(morph_preset_b_color, norm.x) if pad_mode == PadMode.PRESET_MORPH else SynthPresets.VOICE_COLORS[_color_seq % SynthPresets.VOICE_COLORS.size()]
 	_color_seq += 1
 	var slot := _assign_slot()
 
@@ -449,12 +544,19 @@ func _spawn_trail_spark(pos: Vector2, vel_dir: Vector2, col: Color) -> void:
 func _push_morph_to_synth() -> void:
 	if synth_engine == null:
 		return
-	synth_engine.set_xy_morph(x_param, composite_x, y_param, composite_y, morph_weight)
+	if pad_mode == PadMode.PRESET_MORPH:
+		synth_engine.clear_xy_morph()
+		synth_engine.set_preset_morph(visible, composite_x, composite_y, morph_y_target)
+	else:
+		synth_engine.set_preset_morph(false, composite_x, composite_y, morph_y_target)
+		synth_engine.set_xy_morph(x_param, composite_x, y_param, composite_y, morph_weight)
 
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_time += dt
+
+	var is_pm := (pad_mode == PadMode.PRESET_MORPH)
 
 	# Sync beat kick pulse for subtle reactive grid glow
 	_kick_pulse = maxf(0.0, _kick_pulse - dt * 3.6)
@@ -463,10 +565,11 @@ func _process(delta: float) -> void:
 			_last_beat_step = beat_engine.current_step
 			if bool(beat_engine.last_step_hits.get("kick", false)):
 				_kick_pulse = 1.0
-				if visible and not _pucks.is_empty():
+				if visible and (not _pucks.is_empty() or is_pm):
 					var pad := _get_pad_rect()
 					var cp := _norm_to_px(pad, Vector2(composite_x, composite_y))
-					_spawn_ripple(cp, accent_color, 118.0)
+					var r_col := morph_preset_a_color.lerp(morph_preset_b_color, composite_x) if is_pm else accent_color
+					_spawn_ripple(cp, r_col, 118.0)
 
 	# Critically-damped glide/inertia physics for every puck (smooth, fluid, zero zipper noise)
 	var pad := _get_pad_rect()
@@ -492,6 +595,8 @@ func _process(delta: float) -> void:
 		pos.y = clampf(pos.y, 0.0, 1.0)
 		p["pos"] = pos
 		p["vel"] = vel
+		if is_pm:
+			p["color"] = morph_preset_a_color.lerp(morph_preset_b_color, pos.x)
 
 		var is_rel := bool(p["releasing"])
 		var is_held := not str(p["pointer_id"]).is_empty()
@@ -538,11 +643,11 @@ func _process(delta: float) -> void:
 
 		i -= 1
 
-	# Smooth composite morph target & blend weight (0 when idle, 1 when pucks active/latched)
-	var target_weight := 1.0 if active_count > 0 else 0.0
+	# Smooth composite morph target & blend weight (0 when idle in AXES; persistent in PRESET_MORPH)
+	var target_weight := 1.0 if (active_count > 0 or is_pm) else 0.0
 	var weight_rate := 16.0 if active_count > 0 else 5.5
 	morph_weight = lerpf(morph_weight, target_weight, clampf(dt * weight_rate, 0.0, 1.0))
-	if morph_weight < 0.001 and active_count == 0:
+	if morph_weight < 0.001 and active_count == 0 and not is_pm:
 		morph_weight = 0.0
 
 	if weight_sum > 0.001:
@@ -551,6 +656,12 @@ func _process(delta: float) -> void:
 		var comp_c := clampf(dt * 22.0, 0.0, 1.0)
 		composite_x = lerpf(composite_x, tgt_x, comp_c)
 		composite_y = lerpf(composite_y, tgt_y, comp_c)
+		if is_pm:
+			morph_anchor = Vector2(composite_x, composite_y)
+	elif is_pm:
+		var comp_c := clampf(dt * 14.0, 0.0, 1.0)
+		composite_x = lerpf(composite_x, morph_anchor.x, comp_c)
+		composite_y = lerpf(composite_y, morph_anchor.y, comp_c)
 
 	_push_morph_to_synth()
 	morph_changed.emit(composite_x, composite_y, morph_weight, active_count)
@@ -584,18 +695,32 @@ func _draw() -> void:
 	var pad := _get_pad_rect()
 	var rms := synth_engine.rms_level if synth_engine != null else 0.0
 	var energy_boost := clampf(rms * 1.8 + _kick_pulse * 0.45, 0.0, 1.0)
-	var x_col := accent_color
-	var y_col := Color(0.98, 0.28, 0.86)
+	var is_pm := (pad_mode == PadMode.PRESET_MORPH)
+	var col_a := morph_preset_a_color if is_pm else accent_color
+	var col_b := morph_preset_b_color if is_pm else Color(0.98, 0.28, 0.86)
+	var blend_col := col_a.lerp(col_b, composite_x) if is_pm else col_a.lerp(col_b, composite_y)
 
 	# Dark translucent reactive pad backdrop
 	draw_rect(pad, Color(0.03, 0.04, 0.10, 0.78), true)
 
-	# Subtle corner energy radial glow around composite point when active
+	# Preset Morph A<->B side energy fields (State A left glow, State B right glow)
+	if is_pm:
+		var a_strength := clampf(1.0 - composite_x, 0.15, 1.0)
+		var b_strength := clampf(composite_x, 0.15, 1.0)
+		var side_w := pad.size.x * 0.28
+		for step in range(4):
+			var frac := float(step) / 4.0
+			var strip_w := side_w * (1.0 - frac * 0.72)
+			var a_alpha := (0.042 - frac * 0.008) * a_strength * (0.85 + energy_boost * 0.35)
+			var b_alpha := (0.042 - frac * 0.008) * b_strength * (0.85 + energy_boost * 0.35)
+			draw_rect(Rect2(pad.position.x, pad.position.y, strip_w, pad.size.y), Color(col_a.r, col_a.g, col_a.b, a_alpha), true)
+			draw_rect(Rect2(pad.end.x - strip_w, pad.position.y, strip_w, pad.size.y), Color(col_b.r, col_b.g, col_b.b, b_alpha), true)
+
+	# Subtle energy radial glow around composite point when active
 	var comp_px := _norm_to_px(pad, Vector2(composite_x, composite_y))
 	if morph_weight > 0.02:
-		var glow_col := x_col.lerp(y_col, composite_y)
-		draw_circle(comp_px, 145.0 * morph_weight * (0.9 + energy_boost * 0.25), Color(glow_col.r, glow_col.g, glow_col.b, 0.06 * morph_weight))
-		draw_circle(comp_px, 78.0 * morph_weight, Color(glow_col.r, glow_col.g, glow_col.b, 0.10 * morph_weight))
+		draw_circle(comp_px, 148.0 * morph_weight * (0.9 + energy_boost * 0.25), Color(blend_col.r, blend_col.g, blend_col.b, 0.07 * morph_weight))
+		draw_circle(comp_px, 78.0 * morph_weight, Color(blend_col.r, blend_col.g, blend_col.b, 0.11 * morph_weight))
 
 	# Glowing vector grid lines (8x8 subdivisions)
 	var divs := 8
@@ -605,8 +730,10 @@ func _draw() -> void:
 		var gx := pad.position.x + frac * pad.size.x
 		var gy := pad.position.y + frac * pad.size.y
 		var line_a := (0.28 if is_center else 0.11) + energy_boost * (0.14 if is_center else 0.05)
-		var v_col := Color(x_col.r, x_col.g, x_col.b, line_a)
-		var h_col := Color(y_col.r, y_col.g, y_col.b, line_a)
+		var v_base := col_a.lerp(col_b, frac) if is_pm else col_a
+		var h_base := blend_col if is_pm else col_b
+		var v_col := Color(v_base.r, v_base.g, v_base.b, line_a)
+		var h_col := Color(h_base.r, h_base.g, h_base.b, line_a)
 		draw_line(Vector2(gx, pad.position.y), Vector2(gx, pad.end.y), v_col, 1.4 if is_center else 1.0)
 		draw_line(Vector2(pad.position.x, gy), Vector2(pad.end.x, gy), h_col, 1.4 if is_center else 1.0)
 
@@ -620,24 +747,32 @@ func _draw() -> void:
 			var s_idx := int(t * float(SynthEngine.SCOPE_SIZE - 1))
 			var s_val := synth_engine.scope_samples[s_idx]
 			_scope_pts[k] = Vector2(pad.position.x + t * pad.size.x, mid_y - s_val * amp_px)
-		var wave_col := x_col.lerp(y_col, composite_y * morph_weight)
-		draw_polyline(_scope_pts, Color(wave_col.r, wave_col.g, wave_col.b, 0.16 + energy_boost * 0.22), 3.6, true)
-		draw_polyline(_scope_pts, Color(wave_col.r, wave_col.g, wave_col.b, 0.36 + energy_boost * 0.34), 1.4, true)
+		var wave_col := blend_col if is_pm else col_a.lerp(col_b, composite_y * morph_weight)
+		draw_polyline(_scope_pts, Color(wave_col.r, wave_col.g, wave_col.b, 0.18 + energy_boost * 0.24), 3.6, true)
+		draw_polyline(_scope_pts, Color(wave_col.r, wave_col.g, wave_col.b, 0.40 + energy_boost * 0.34), 1.5, true)
 
-	# Outer glowing neon frame
+	# Outer glowing neon frame (split A->B border in PRESET_MORPH mode)
 	var border_a := 0.48 + energy_boost * 0.35 + morph_weight * 0.16
-	draw_rect(pad, Color(x_col.r, x_col.g, x_col.b, border_a), false, 1.6)
+	if is_pm:
+		draw_rect(pad, Color(blend_col.r, blend_col.g, blend_col.b, border_a), false, 1.6)
+		# Left A edge bar & Right B edge bar
+		draw_line(Vector2(pad.position.x, pad.position.y), Vector2(pad.position.x, pad.end.y), Color(col_a.r, col_a.g, col_a.b, 0.85), 3.0)
+		draw_line(Vector2(pad.end.x, pad.position.y), Vector2(pad.end.x, pad.end.y), Color(col_b.r, col_b.g, col_b.b, 0.85), 3.0)
+	else:
+		draw_rect(pad, Color(col_a.r, col_a.g, col_a.b, border_a), false, 1.6)
+
 	# Corner brackets
 	var brk := 16.0
-	var brk_col := Color(0.85, 0.96, 1.0, 0.72)
-	draw_line(pad.position, pad.position + Vector2(brk, 0.0), brk_col, 2.2)
-	draw_line(pad.position, pad.position + Vector2(0.0, brk), brk_col, 2.2)
-	draw_line(Vector2(pad.end.x, pad.position.y), Vector2(pad.end.x - brk, pad.position.y), brk_col, 2.2)
-	draw_line(Vector2(pad.end.x, pad.position.y), Vector2(pad.end.x, pad.position.y + brk), brk_col, 2.2)
-	draw_line(Vector2(pad.position.x, pad.end.y), Vector2(pad.position.x + brk, pad.end.y), brk_col, 2.2)
-	draw_line(Vector2(pad.position.x, pad.end.y), Vector2(pad.position.x, pad.end.y - brk), brk_col, 2.2)
-	draw_line(pad.end, pad.end - Vector2(brk, 0.0), brk_col, 2.2)
-	draw_line(pad.end, pad.end - Vector2(0.0, brk), brk_col, 2.2)
+	var brk_l := Color(col_a.r, col_a.g, col_a.b, 0.90) if is_pm else Color(0.85, 0.96, 1.0, 0.72)
+	var brk_r := Color(col_b.r, col_b.g, col_b.b, 0.90) if is_pm else Color(0.85, 0.96, 1.0, 0.72)
+	draw_line(pad.position, pad.position + Vector2(brk, 0.0), brk_l, 2.2)
+	draw_line(pad.position, pad.position + Vector2(0.0, brk), brk_l, 2.2)
+	draw_line(Vector2(pad.end.x, pad.position.y), Vector2(pad.end.x - brk, pad.position.y), brk_r, 2.2)
+	draw_line(Vector2(pad.end.x, pad.position.y), Vector2(pad.end.x, pad.position.y + brk), brk_r, 2.2)
+	draw_line(Vector2(pad.position.x, pad.end.y), Vector2(pad.position.x + brk, pad.end.y), brk_l, 2.2)
+	draw_line(Vector2(pad.position.x, pad.end.y), Vector2(pad.position.x, pad.end.y - brk), brk_l, 2.2)
+	draw_line(pad.end, pad.end - Vector2(brk, 0.0), brk_r, 2.2)
+	draw_line(pad.end, pad.end - Vector2(0.0, brk), brk_r, 2.2)
 
 	# Expanding neon ripples
 	for rp in _ripples:
@@ -656,21 +791,37 @@ func _draw() -> void:
 		draw_circle(ppos, r * 2.1, Color(col.r, col.g, col.b, life * 0.22))
 		draw_circle(ppos, r, Color(col.r, col.g, col.b, life * 0.88))
 
-	# Composite guide crosshairs when morphing (zero-allocation active puck count)
+	# Count active pucks
 	var active_puck_count := 0
 	for p in _pucks:
 		if not bool(p["releasing"]):
 			active_puck_count += 1
 
+	# Composite guide crosshairs & Preset Morph A<->B energy bridge
 	if morph_weight > 0.02:
-		var cx_col := Color(x_col.r, x_col.g, x_col.b, 0.42 * morph_weight)
-		var cy_col := Color(y_col.r, y_col.g, y_col.b, 0.42 * morph_weight)
-		draw_line(Vector2(comp_px.x, pad.position.y), Vector2(comp_px.x, pad.end.y), cx_col, 1.4)
-		draw_line(Vector2(pad.position.x, comp_px.y), Vector2(pad.end.x, comp_px.y), cy_col, 1.4)
-
-		# Axis edge indicator pips
-		draw_circle(Vector2(comp_px.x, pad.end.y), 4.5, Color(x_col.r, x_col.g, x_col.b, 0.95 * morph_weight))
-		draw_circle(Vector2(pad.position.x, comp_px.y), 4.5, Color(y_col.r, y_col.g, y_col.b, 0.95 * morph_weight))
+		if is_pm:
+			var a_w := 1.0 - composite_x
+			var b_w := composite_x
+			# Glowing A<->B bridge beam from left terminal to puck and puck to right terminal
+			var left_pt := Vector2(pad.position.x, comp_px.y)
+			var right_pt := Vector2(pad.end.x, comp_px.y)
+			draw_line(left_pt, comp_px, Color(col_a.r, col_a.g, col_a.b, 0.22 + a_w * 0.45), 3.6, true)
+			draw_line(left_pt, comp_px, Color(col_a.r, col_a.g, col_a.b, 0.55 + a_w * 0.40), 1.4, true)
+			draw_line(comp_px, right_pt, Color(col_b.r, col_b.g, col_b.b, 0.22 + b_w * 0.45), 3.6, true)
+			draw_line(comp_px, right_pt, Color(col_b.r, col_b.g, col_b.b, 0.55 + b_w * 0.40), 1.4, true)
+			# Vertical guide line
+			draw_line(Vector2(comp_px.x, pad.position.y), Vector2(comp_px.x, pad.end.y), Color(blend_col.r, blend_col.g, blend_col.b, 0.38), 1.3)
+			# Edge terminal pips
+			draw_circle(left_pt, 5.5, Color(col_a.r, col_a.g, col_a.b, 0.95))
+			draw_circle(right_pt, 5.5, Color(col_b.r, col_b.g, col_b.b, 0.95))
+			draw_circle(Vector2(comp_px.x, pad.end.y), 4.5, Color(blend_col.r, blend_col.g, blend_col.b, 0.95))
+		else:
+			var cx_col := Color(col_a.r, col_a.g, col_a.b, 0.42 * morph_weight)
+			var cy_col := Color(col_b.r, col_b.g, col_b.b, 0.42 * morph_weight)
+			draw_line(Vector2(comp_px.x, pad.position.y), Vector2(comp_px.x, pad.end.y), cx_col, 1.4)
+			draw_line(Vector2(pad.position.x, comp_px.y), Vector2(pad.end.x, comp_px.y), cy_col, 1.4)
+			draw_circle(Vector2(comp_px.x, pad.end.y), 4.5, Color(col_a.r, col_a.g, col_a.b, 0.95 * morph_weight))
+			draw_circle(Vector2(pad.position.x, comp_px.y), 4.5, Color(col_b.r, col_b.g, col_b.b, 0.95 * morph_weight))
 
 	# Multi-puck constellation lines + composite centroid orb when 2+ pucks are active
 	if active_puck_count >= 2:
@@ -680,7 +831,6 @@ func _draw() -> void:
 			var p_px := _norm_to_px(pad, p["pos"] as Vector2)
 			var col: Color = p["color"] as Color
 			draw_line(p_px, comp_px, Color(col.r, col.g, col.b, 0.46), 1.8, true)
-		# Centroid diamond reticle (reused PackedVector2Array)
 		var cr := 11.0 + sin(_time * 7.0) * 1.8
 		_centroid_pts[0] = comp_px + Vector2(0.0, -cr)
 		_centroid_pts[1] = comp_px + Vector2(cr, 0.0)
@@ -689,6 +839,31 @@ func _draw() -> void:
 		_centroid_pts[4] = comp_px + Vector2(0.0, -cr)
 		draw_polyline(_centroid_pts, Color(1.0, 1.0, 1.0, 0.88), 2.0, true)
 		draw_circle(comp_px, 4.2, Color(1.0, 1.0, 1.0, 0.95))
+
+	# Persistent Morph Anchor Puck when in PRESET_MORPH mode and no finger is currently touching
+	if is_pm and active_puck_count == 0:
+		var pulse := 1.0 + 0.08 * sin(_time * 3.8)
+		var anchor_r := (26.0 + energy_boost * 6.0) * pulse
+		draw_circle(comp_px, anchor_r * 1.45, Color(blend_col.r, blend_col.g, blend_col.b, 0.14))
+		draw_arc(comp_px, anchor_r, 0.0, TAU, 36, Color(blend_col.r, blend_col.g, blend_col.b, 0.82), 2.0, true)
+		var rot := _time * 1.1
+		for s in range(4):
+			var a0 := rot + float(s) * (PI * 0.5)
+			draw_arc(comp_px, anchor_r * 0.68, a0, a0 + 0.85, 10, Color(1.0, 1.0, 1.0, 0.78), 1.6, true)
+		draw_circle(comp_px, 7.5, Color(blend_col.r, blend_col.g, blend_col.b, 0.92))
+		draw_circle(comp_px, 3.8, Color(0.98, 1.0, 1.0, 0.98))
+		if _font_mono != null:
+			var pct_b := int(round(composite_x * 100.0))
+			var pct_a := 100 - pct_b
+			var tag := "A:%d%%  B:%d%%  Y:%s" % [pct_a, pct_b, format_morph_y_value(morph_y_target, composite_y)]
+			var lbl_x := comp_px.x + anchor_r + 12.0
+			if lbl_x + 178.0 > pad.end.x:
+				lbl_x = comp_px.x - anchor_r - 180.0
+			var lbl_y := clampf(comp_px.y + 4.0, pad.position.y + 42.0, pad.end.y - 26.0)
+			var tag_bg := Rect2(lbl_x - 5.0, lbl_y - 12.0, 174.0, 18.0)
+			draw_rect(tag_bg, Color(0.03, 0.05, 0.11, 0.82), true)
+			draw_rect(tag_bg, Color(blend_col.r, blend_col.g, blend_col.b, 0.65), false, 1.0)
+			draw_string(_font_mono, Vector2(lbl_x, lbl_y), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.94, 0.98, 1.0, 0.95))
 
 	# Draw individual puck trails & glowing neon reticles
 	for p in _pucks:
@@ -708,7 +883,8 @@ func _draw() -> void:
 				var tl := clampf(float(t1["life"]), 0.0, 1.0) * alpha
 				var q0 := _norm_to_px(pad, t0["pos"] as Vector2)
 				var q1 := _norm_to_px(pad, t1["pos"] as Vector2)
-				draw_line(q0, q1, Color(col.r, col.g, col.b, tl * 0.52), 2.0 + tl * 3.5, true)
+				var seg_col := morph_preset_a_color.lerp(morph_preset_b_color, (t1["pos"] as Vector2).x) if is_pm else col
+				draw_line(q0, q1, Color(seg_col.r, seg_col.g, seg_col.b, tl * 0.56), 2.0 + tl * 3.5, true)
 
 		# Outer neon aura
 		var outer_r := (28.0 + energy * 8.0 + _kick_pulse * 4.0) * (0.65 + alpha * 0.35)
@@ -738,28 +914,91 @@ func _draw() -> void:
 		# Coordinate & slot tag beside puck
 		if _font_mono != null and alpha > 0.25:
 			var lock_tag := " LOCK" if is_latched else ""
-			var tag := "P%d%s  X:%.2f Y:%.2f" % [int(p["slot"]), lock_tag, norm.x, norm.y]
+			var tag := ""
+			if is_pm:
+				var pb := int(round(norm.x * 100.0))
+				tag = "P%d%s  A:%d%% B:%d%%" % [int(p["slot"]), lock_tag, 100 - pb, pb]
+			else:
+				tag = "P%d%s  X:%.2f Y:%.2f" % [int(p["slot"]), lock_tag, norm.x, norm.y]
 			var lbl_x := p_px.x + outer_r + 12.0
-			if lbl_x + 155.0 > pad.end.x:
-				lbl_x = p_px.x - outer_r - 156.0
-			var lbl_y := clampf(p_px.y + 4.0, pad.position.y + 18.0, pad.end.y - 12.0)
-			var tag_bg := Rect2(lbl_x - 5.0, lbl_y - 12.0, 152.0, 18.0)
+			if lbl_x + 165.0 > pad.end.x:
+				lbl_x = p_px.x - outer_r - 166.0
+			var lbl_y := clampf(p_px.y + 4.0, pad.position.y + 42.0, pad.end.y - 26.0)
+			var tag_bg := Rect2(lbl_x - 5.0, lbl_y - 12.0, 162.0, 18.0)
 			draw_rect(tag_bg, Color(0.03, 0.05, 0.11, 0.78 * alpha), true)
 			draw_rect(tag_bg, Color(col.r, col.g, col.b, 0.55 * alpha), false, 1.0)
 			draw_string(_font_mono, Vector2(lbl_x, lbl_y), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.94, 0.98, 1.0, 0.95 * alpha))
 
-	# Axis labels along bottom & left edges
-	var x_def := get_param_def(x_param)
-	var y_def := get_param_def(y_param)
-	if _font_bold != null:
-		var x_title := "X: %s  [%s  ->  %s]" % [str(x_def["name"]), str(x_def["min_lbl"]), str(x_def["max_lbl"])]
-		draw_string(_font_bold, Vector2(pad.position.x + 14.0, pad.end.y - 10.0), x_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(x_col.r, x_col.g, x_col.b, 0.85))
-		var y_title := "Y: %s  [%s  ->  %s]" % [str(y_def["name"]), str(y_def["min_lbl"]), str(y_def["max_lbl"])]
-		draw_string(_font_bold, Vector2(pad.position.x + 14.0, pad.position.y + 20.0), y_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(y_col.r, y_col.g, y_col.b, 0.85))
+	# Mode-specific HUD overlays inside the pad
+	if is_pm:
+		var pct_b := int(round(composite_x * 100.0))
+		var pct_a := 100 - pct_b
+		var y_def := get_morph_y_def(morph_y_target)
 
-	# Subtle idle prompt when no pucks are on the pad
-	if active_puck_count == 0 and _font_bold != null:
-		var prompt := "TOUCH OR DRAG TO MORPH  ·  MULTI-TOUCH SUPPORTED  ·  A-K KEYS PLAY NOTES"
-		var cx := pad.position.x + pad.size.x * 0.5
-		var cy := pad.position.y + pad.size.y * 0.5
-		draw_string(_font_bold, Vector2(cx - 290.0, cy - 18.0), prompt, HORIZONTAL_ALIGNMENT_CENTER, 580.0, 13, Color(0.76, 0.90, 1.0, 0.48 + 0.14 * sin(_time * 2.5)))
+		# Top-left State A badge
+		var badge_h := 36.0
+		var badge_w := minf(220.0, pad.size.x * 0.28)
+		var rect_a := Rect2(pad.position.x + 12.0, pad.position.y + 10.0, badge_w, badge_h)
+		draw_rect(rect_a, Color(0.03, 0.05, 0.12, 0.82), true)
+		draw_rect(rect_a, Color(col_a.r, col_a.g, col_a.b, 0.78), false, 1.4)
+		draw_rect(Rect2(rect_a.position.x, rect_a.position.y, 4.0, badge_h), col_a, true)
+
+		# Top-right State B badge
+		var rect_b := Rect2(pad.end.x - 12.0 - badge_w, pad.position.y + 10.0, badge_w, badge_h)
+		draw_rect(rect_b, Color(0.03, 0.05, 0.12, 0.82), true)
+		draw_rect(rect_b, Color(col_b.r, col_b.g, col_b.b, 0.78), false, 1.4)
+		draw_rect(Rect2(rect_b.end.x - 4.0, rect_b.position.y, 4.0, badge_h), col_b, true)
+
+		if _font_bold != null:
+			var a_lbl := "STATE A · %d%%" % pct_a
+			draw_string(_font_bold, Vector2(rect_a.position.x + 10.0, rect_a.position.y + 14.0), a_lbl, HORIZONTAL_ALIGNMENT_LEFT, badge_w - 16.0, 11, col_a)
+			var b_lbl := "%d%% · STATE B" % pct_b
+			draw_string(_font_bold, Vector2(rect_b.position.x + 6.0, rect_b.position.y + 14.0), b_lbl, HORIZONTAL_ALIGNMENT_RIGHT, badge_w - 16.0, 11, col_b)
+		if _font_mono != null:
+			draw_string(_font_mono, Vector2(rect_a.position.x + 10.0, rect_a.position.y + 29.0), morph_preset_a_name, HORIZONTAL_ALIGNMENT_LEFT, badge_w - 16.0, 11, Color(0.94, 0.98, 1.0, 0.94))
+			draw_string(_font_mono, Vector2(rect_b.position.x + 6.0, rect_b.position.y + 29.0), morph_preset_b_name, HORIZONTAL_ALIGNMENT_RIGHT, badge_w - 16.0, 11, Color(0.94, 0.98, 1.0, 0.94))
+
+		# Top-center sleek morph progress bar
+		var gauge_w := clampf(pad.size.x - badge_w * 2.0 - 56.0, 90.0, 320.0)
+		if gauge_w >= 90.0:
+			var gx0 := pad.position.x + (pad.size.x - gauge_w) * 0.5
+			var gy0 := pad.position.y + 25.0
+			var g_rect := Rect2(gx0, gy0, gauge_w, 7.0)
+			draw_rect(g_rect, Color(0.05, 0.08, 0.16, 0.88), true)
+			var split_x := gx0 + composite_x * gauge_w
+			draw_rect(Rect2(gx0, gy0, split_x - gx0, 7.0), Color(col_a.r, col_a.g, col_a.b, 0.72), true)
+			draw_rect(Rect2(split_x, gy0, gx0 + gauge_w - split_x, 7.0), Color(col_b.r, col_b.g, col_b.b, 0.72), true)
+			draw_rect(g_rect, Color(0.75, 0.90, 1.0, 0.35), false, 1.0)
+			draw_circle(Vector2(split_x, gy0 + 3.5), 5.5, blend_col)
+			draw_circle(Vector2(split_x, gy0 + 3.5), 2.6, Color(1.0, 1.0, 1.0, 0.98))
+			if _font_bold != null:
+				draw_string(_font_bold, Vector2(gx0, gy0 - 5.0), "PRESET MORPH A <-> B", HORIZONTAL_ALIGNMENT_CENTER, gauge_w, 10, Color(0.84, 0.94, 1.0, 0.78))
+
+		# Bottom-left Y-Axis macro label & bottom-right hint
+		if _font_bold != null:
+			var y_title := "Y: %s  [%s -> %s]  %s" % [
+				str(y_def["name"]),
+				str(y_def["min_lbl"]),
+				str(y_def["max_lbl"]),
+				format_morph_y_value(morph_y_target, composite_y)
+			]
+			draw_string(_font_bold, Vector2(pad.position.x + 14.0, pad.end.y - 10.0), y_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(blend_col.r, blend_col.g, blend_col.b, 0.90))
+			if active_puck_count == 0:
+				var m_hint := "DRAG TO MORPH A <-> B  ·  AUDITION OR A-K KEYS TO HEAR"
+				draw_string(_font_bold, Vector2(pad.end.x - 420.0, pad.end.y - 10.0), m_hint, HORIZONTAL_ALIGNMENT_RIGHT, 406.0, 11, Color(0.78, 0.90, 1.0, 0.56 + 0.14 * sin(_time * 2.5)))
+	else:
+		# Axis labels along bottom & left edges (AXES parameter mode)
+		var x_def := get_param_def(x_param)
+		var y_def := get_param_def(y_param)
+		if _font_bold != null:
+			var x_title := "X: %s  [%s  ->  %s]" % [str(x_def["name"]), str(x_def["min_lbl"]), str(x_def["max_lbl"])]
+			draw_string(_font_bold, Vector2(pad.position.x + 14.0, pad.end.y - 10.0), x_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(col_a.r, col_a.g, col_a.b, 0.85))
+			var y_title := "Y: %s  [%s  ->  %s]" % [str(y_def["name"]), str(y_def["min_lbl"]), str(y_def["max_lbl"])]
+			draw_string(_font_bold, Vector2(pad.position.x + 14.0, pad.position.y + 20.0), y_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(col_b.r, col_b.g, col_b.b, 0.85))
+
+		# Subtle idle prompt when no pucks are on the pad
+		if active_puck_count == 0 and _font_bold != null:
+			var prompt := "TOUCH OR DRAG TO MORPH  ·  MULTI-TOUCH SUPPORTED  ·  A-K KEYS PLAY NOTES"
+			var cx := pad.position.x + pad.size.x * 0.5
+			var cy := pad.position.y + pad.size.y * 0.5
+			draw_string(_font_bold, Vector2(cx - 290.0, cy - 18.0), prompt, HORIZONTAL_ALIGNMENT_CENTER, 580.0, 13, Color(0.76, 0.90, 1.0, 0.48 + 0.14 * sin(_time * 2.5)))

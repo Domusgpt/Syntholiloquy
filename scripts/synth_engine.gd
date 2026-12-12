@@ -1,6 +1,8 @@
 class_name SynthEngine
 extends Node
 
+signal note_triggered(midi: float, velocity: float, norm_x: float, norm_y: float)
+
 const SAMPLE_RATE := 24000.0         # Exact 1/2 of 48kHz WebAudio -> zero fractional resampling artifacts
 const BUFFER_LENGTH := 0.60          # 600ms ring buffer capacity (generous headroom on WebAssembly)
 const INITIAL_LEAD_DESKTOP := 0.130  # 130ms desktop queue (~7.8 frames at 60fps)
@@ -41,6 +43,7 @@ const LFO_SYNC_BEATS := [4.0, 2.0, 1.0, 0.666667, 0.5, 0.75, 0.25]
 # Core synthesis parameters
 @export var waveform: int = SynthPresets.Waveform.SINE
 @export var scale_mode: int = SynthPresets.ScaleMode.FREE
+@export var root_semitone: int = 0           # 0..11 (0 = C, 9 = A, etc.)
 @export var octave: int = 0
 @export var filter_mode: int = SynthPresets.FilterMode.LOWPASS
 @export var filter_cutoff: float = 0.50    # 0.0 .. 1.0 (0.50 = neutral center bias for 4-pole ladder)
@@ -69,7 +72,10 @@ const LFO_SYNC_BEATS := [4.0, 2.0, 1.0, 0.666667, 0.5, 0.75, 0.25]
 @export var arp_rhythm_length: int = 8     # 8 or 16 steps
 @export var arp_rhythm_preset: int = 0     # -1 = CUSTOM, 0..N-1 = preset index
 @export var arp_gate_length: float = 0.72  # 0.15 .. 0.98
+@export var arp_swing: float = 0.0         # 0.0 .. 0.35 (even/odd step shuffle)
+@export var arp_latch: bool = false        # Hold/latch arpeggiator chord after releasing keys
 var arp_rhythm_steps: PackedInt32Array = PackedInt32Array([2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1])
+var arp_pool_size: int = 0                 # Live count of held/latched notes feeding the arpeggiator
 
 # Effects
 @export var overdrive: float = 0.14
@@ -155,6 +161,11 @@ var mod_wobble_offset: float = 0.0   # 0..0.35
 var mod_tilt_x: float = 0.0          # -1..1 raw gyro tilt X
 var mod_tilt_y: float = 0.0          # -1..1 raw gyro tilt Y
 
+# Real-time modulation from external Hardware MIDI (Pitch Bend & CC1 Mod Wheel)
+var midi_pitch_bend: float = 0.0     # semitones (additive with gyro/XY/macros)
+var midi_mod_wheel: float = 0.0      # 0..1 (CC1 -> vibrato & LFO depth)
+var _last_midi_freq: float = 0.0     # Tracks last MIDI note frequency for legato glide
+
 # Customizable Multi-Touch XY Performance Pad modulation
 enum XyParam {
 	FILTER_CUTOFF = 0,
@@ -173,6 +184,29 @@ var xy_y_param: int = XyParam.RESONANCE
 var xy_x_val: float = 0.5
 var xy_y_val: float = 0.5
 var xy_weight: float = 0.0
+
+# XY Preset Morph (State A <-> State B real-time soundscape interpolation)
+enum MorphYTarget {
+	BRIGHTNESS = 0,
+	RESONANCE = 1,
+	REVERB_DEPTH = 2,
+	ECHO_MIX = 3,
+	DRIVE_WARMTH = 4,
+	STEREO_WIDTH = 5,
+	LFO_RATE = 6,
+	UNISON_DETUNE = 7,
+}
+
+var preset_morph_active: bool = false
+var preset_morph_t: float = 0.5        # 0.0 = State A, 1.0 = State B
+var preset_morph_y: float = 0.5        # 0.0..1.0 Y-axis expression / macro
+var preset_morph_y_target: int = MorphYTarget.BRIGHTNESS
+var _pm_a: Dictionary = {}
+var _pm_b: Dictionary = {}
+var _sm_pm_t: float = 0.5
+var _sm_pm_y: float = 0.5
+var _sm_pm_blend: float = 0.0
+var _morph_audition_on: bool = false
 
 # Intelligent Generative Arpeggiator telemetry
 var gen_touch_velocity: float = 0.22
@@ -303,6 +337,7 @@ var _sp_lp_r: float = 0.0
 var _sp_shadow_l: float = 0.0
 var _sp_shadow_r: float = 0.0
 var _sp_allpass_s: float = 0.0
+var _sp_side_lp: float = 0.0
 var _sm_lp_w: float = 1.0
 var _sm_bp_w: float = 0.0
 var _sm_hp_w: float = 0.0
@@ -402,6 +437,8 @@ var _vinyl_pop_r: float = 0.0
 var _arp_sample_accum: float = 0.0
 var _arp_seq_idx: int = 0
 var _arp_dir: int = 1
+var _arp_step_parity: int = 0
+var _sm_arp_swing: float = 0.0
 var _arp_rhythm_cursor: int = 0
 var _arp_step_rest: bool = false
 var _arp_step_tie: bool = false
@@ -416,12 +453,22 @@ var _arp_smooth_pitch_mult: float = 1.0
 var _arp_rng_seed: int = 0x51A37C11
 var _arp_was_active_midi: bool = false
 var _arp_midi_gate_open: bool = false
+var _arp_pool_midis := PackedFloat32Array()
+var _arp_pool_orders := PackedInt32Array()
+var _arp_pool_count: int = 0
+var _arp_pool_active: bool = false
+var _arp_pool_target_freq: float = 220.0
+var _arp_pool_smooth_freq: float = 220.0
+var _arp_leader_voice: SynthVoice = null
+var _arp_latch_wait_fresh: bool = false
 var _last_prog_step_midi: int = -1
 
 # Laser Harp scheduled arpeggio burst queue
 var _harp_arp_queue: Array[Dictionary] = []
 var _harp_voice_seq: int = 0
 var _seq_voice_seq: int = 0
+var _chord_strum_queue: Array[Dictionary] = []
+var _llm_voice_seq: int = 0
 
 # Master DC blocker, Tube Saturation stage & 4ms lookahead brickwall limiter
 var _dc_x_l: float = 0.0
@@ -470,8 +517,12 @@ class SynthVoice:
 	var midi_anchor: int = -1
 	var active: bool = false
 	var held_by_drone: bool = false
+	var held_by_arp_latch: bool = false
+	var arp_solo_gain: float = 1.0
 	var is_harp_pluck: bool = false
 	var is_theremin: bool = false
+	var is_midi_note: bool = false
+	var raw_midi_note: int = 60
 	var stem_role: int = 0    # 0=LEAD, 1=BASS, 2=PADS
 	var last_touch_order: int = 0
 	var auto_release_timer: float = -1.0
@@ -542,6 +593,10 @@ func _ready() -> void:
 		_sin_lut[i] = sin(float(i) * lut_step)
 	scope_samples.resize(SCOPE_SIZE)
 	scope_samples.fill(0.0)
+	_arp_pool_midis.resize(MAX_VOICES)
+	_arp_pool_midis.fill(60.0)
+	_arp_pool_orders.resize(MAX_VOICES)
+	_arp_pool_orders.fill(0)
 	_delay_left.resize(MAX_DELAY_SAMPLES)
 	_delay_left.fill(0.0)
 	_delay_right.resize(MAX_DELAY_SAMPLES)
@@ -660,12 +715,27 @@ func _advance_lfo_matrix(block_dt: float, xy_lfo_rate_override: float = -1.0) ->
 
 	var en1 := 1.0 if lfo1_enabled else 0.0
 	var en2 := 1.0 if lfo2_enabled else 0.0
-	_sm_lfo1_cut += (clampf(lfo1_to_cutoff, 0.0, 1.0) * en1 - _sm_lfo1_cut) * param_c
-	_sm_lfo1_pitch += (clampf(lfo1_to_pitch, 0.0, 1.0) * en1 - _sm_lfo1_pitch) * param_c
-	_sm_lfo1_pan += (clampf(lfo1_to_pan, 0.0, 1.0) * en1 - _sm_lfo1_pan) * param_c
-	_sm_lfo2_cut += (clampf(lfo2_to_cutoff, 0.0, 1.0) * en2 - _sm_lfo2_cut) * param_c
-	_sm_lfo2_pitch += (clampf(lfo2_to_pitch, 0.0, 1.0) * en2 - _sm_lfo2_pitch) * param_c
-	_sm_lfo2_pan += (clampf(lfo2_to_pan, 0.0, 1.0) * en2 - _sm_lfo2_pan) * param_c
+	var tgt_l1_cut := clampf(lfo1_to_cutoff, 0.0, 1.0) * en1
+	var tgt_l1_pit := clampf(lfo1_to_pitch, 0.0, 1.0) * en1
+	var tgt_l1_pan := clampf(lfo1_to_pan, 0.0, 1.0) * en1
+	var tgt_l2_cut := clampf(lfo2_to_cutoff, 0.0, 1.0) * en2
+	var tgt_l2_pit := clampf(lfo2_to_pitch, 0.0, 1.0) * en2
+	var tgt_l2_pan := clampf(lfo2_to_pan, 0.0, 1.0) * en2
+	if _sm_pm_blend > 0.001 and not _pm_a.is_empty() and not _pm_b.is_empty():
+		var t := _sm_pm_t
+		var mb := _sm_pm_blend
+		tgt_l1_cut = lerpf(tgt_l1_cut, lerpf(float(_pm_a["lfo1_cut"]), float(_pm_b["lfo1_cut"]), t), mb)
+		tgt_l1_pit = lerpf(tgt_l1_pit, lerpf(float(_pm_a["lfo1_pitch"]), float(_pm_b["lfo1_pitch"]), t), mb)
+		tgt_l1_pan = lerpf(tgt_l1_pan, lerpf(float(_pm_a["lfo1_pan"]), float(_pm_b["lfo1_pan"]), t), mb)
+		tgt_l2_cut = lerpf(tgt_l2_cut, lerpf(float(_pm_a["lfo2_cut"]), float(_pm_b["lfo2_cut"]), t), mb)
+		tgt_l2_pit = lerpf(tgt_l2_pit, lerpf(float(_pm_a["lfo2_pitch"]), float(_pm_b["lfo2_pitch"]), t), mb)
+		tgt_l2_pan = lerpf(tgt_l2_pan, lerpf(float(_pm_a["lfo2_pan"]), float(_pm_b["lfo2_pan"]), t), mb)
+	_sm_lfo1_cut += (tgt_l1_cut - _sm_lfo1_cut) * param_c
+	_sm_lfo1_pitch += (tgt_l1_pit - _sm_lfo1_pitch) * param_c
+	_sm_lfo1_pan += (tgt_l1_pan - _sm_lfo1_pan) * param_c
+	_sm_lfo2_cut += (tgt_l2_cut - _sm_lfo2_cut) * param_c
+	_sm_lfo2_pitch += (tgt_l2_pit - _sm_lfo2_pitch) * param_c
+	_sm_lfo2_pan += (tgt_l2_pan - _sm_lfo2_pan) * param_c
 
 	lfo_cutoff_mod_live = (_sm_lfo1_val * _sm_lfo1_cut + _sm_lfo2_val * _sm_lfo2_cut) * 0.46
 	lfo_pitch_mod_live = (_sm_lfo1_val * _sm_lfo1_pitch + _sm_lfo2_val * _sm_lfo2_pitch) * 2.5
@@ -784,6 +854,89 @@ func clear_xy_morph() -> void:
 	xy_weight = 0.0
 
 
+static func _normalize_preset_for_morph(p: Dictionary) -> Dictionary:
+	var rev_idx := clampi(int(p.get("reverb_preset", SynthPresets.ReverbPreset.HALL)), 0, SynthPresets.REVERB_PRESETS.size() - 1)
+	var rp: Dictionary = SynthPresets.get_reverb_preset(rev_idx)
+	var rev_en := 0.0 if rev_idx == SynthPresets.ReverbPreset.OFF else (1.0 if bool(p.get("reverb_enabled", true)) else 0.0)
+	var l1_en := 1.0 if bool(p.get("lfo1_enabled", false)) else 0.0
+	var l2_en := 1.0 if bool(p.get("lfo2_enabled", false)) else 0.0
+	return {
+		"waveform": clampi(int(p.get("waveform", SynthPresets.Waveform.SINE)), 0, SynthPresets.WAVEFORM_NAMES.size() - 1),
+		"filter_mode": clampi(int(p.get("filter_mode", SynthPresets.FilterMode.LOWPASS)), 0, SynthPresets.FILTER_NAMES.size() - 1),
+		"filter_cutoff": clampf(float(p.get("filter_cutoff", 0.50)), 0.02, 0.98),
+		"filter_res": clampf(float(p.get("filter_res", 0.18)), 0.0, 0.94),
+		"filter_env": clampf(float(p.get("filter_env", 0.15)), 0.0, 1.0),
+		"sub_level": clampf(float(p.get("sub_level", 0.15)), 0.0, 1.0),
+		"detune": clampf(float(p.get("detune", 0.12)), 0.0, 1.0),
+		"overdrive": clampf(float(p.get("overdrive", 0.14)), 0.0, 1.0),
+		"bitcrush": clampf(float(p.get("bitcrush", 0.0)), 0.0, 0.92),
+		"vinyl_wet": 1.0 if bool(p.get("vinyl_enabled", false)) else 0.0,
+		"vinyl_warmth": clampf(float(p.get("vinyl_warmth", 0.0)), 0.0, 1.0),
+		"vinyl_crackle": clampf(float(p.get("vinyl_crackle", 0.0)), 0.0, 1.0),
+		"chorus_mix": clampf(float(p.get("chorus_mix", 0.25)), 0.0, 1.0),
+		"reverb_enabled": rev_en,
+		"reverb_mix": clampf(float(p.get("reverb_mix", 0.30)), 0.0, 1.0),
+		"reverb_room_size": clampf(float(p.get("reverb_room_size", rp.get("room_size", 0.72))), 0.0, 1.0),
+		"reverb_damping": clampf(float(p.get("reverb_damping", rp.get("damping", 0.42))), 0.0, 1.0),
+		"reverb_stereo_width": clampf(float(p.get("reverb_stereo_width", rp.get("stereo_width", 1.25))), 0.0, 2.0),
+		"rev_spread": clampf(float(rp.get("spread", 0.92)), 0.0, 1.0),
+		"rev_hipass": clampf(float(rp.get("hipass", 0.14)), 0.0, 1.0),
+		"rev_wet_scale": clampf(float(rp.get("wet_scale", 0.56)), 0.0, 0.92),
+		"rev_dry_duck": clampf(float(rp.get("dry_duck", 0.18)), 0.0, 0.50),
+		"rev_chorus_boost": float(rp.get("chorus_boost", 0.0)) * rev_en,
+		"rev_echo_fb_bias": float(rp.get("echo_fb_bias", 0.0)) * rev_en,
+		"echo_enabled": 1.0 if bool(p.get("echo_enabled", true)) else 0.0,
+		"echo_mix": clampf(float(p.get("echo_mix", 0.42)), 0.0, 1.0),
+		"echo_feedback": clampf(float(p.get("echo_feedback", 0.48)), 0.0, 0.84),
+		"delay_damping": clampf(float(p.get("delay_damping", 0.42)), 0.0, 1.0),
+		"delay_ping_pong": 1.0 if bool(p.get("delay_ping_pong", true)) else 0.0,
+		"lfo_depth": clampf(float(p.get("lfo_depth", 0.22)), 0.0, 1.0),
+		"lfo_rate": clampf(float(p.get("lfo_rate", 4.0)), 0.4, 14.0),
+		"lfo1_cut": clampf(float(p.get("lfo1_to_cutoff", 0.15)), 0.0, 1.0) * l1_en,
+		"lfo1_pitch": clampf(float(p.get("lfo1_to_pitch", 0.0)), 0.0, 1.0) * l1_en,
+		"lfo1_pan": clampf(float(p.get("lfo1_to_pan", 0.0)), 0.0, 1.0) * l1_en,
+		"lfo2_cut": clampf(float(p.get("lfo2_to_cutoff", 0.0)), 0.0, 1.0) * l2_en,
+		"lfo2_pitch": clampf(float(p.get("lfo2_to_pitch", 0.0)), 0.0, 1.0) * l2_en,
+		"lfo2_pan": clampf(float(p.get("lfo2_to_pan", 0.20)), 0.0, 1.0) * l2_en,
+		"glide": clampf(float(p.get("glide", 0.25)), 0.0, 1.0),
+		"attack": clampf(float(p.get("attack", 0.02)), 0.005, 0.6),
+		"decay": clampf(float(p.get("decay", 0.22)), 0.04, 1.2),
+		"sustain": clampf(float(p.get("sustain", 0.78)), 0.1, 1.0),
+		"release": clampf(float(p.get("release", 0.26)), 0.04, 1.4),
+	}
+
+
+func set_preset_morph_states(preset_a: Dictionary, preset_b: Dictionary) -> void:
+	_pm_a = _normalize_preset_for_morph(preset_a)
+	_pm_b = _normalize_preset_for_morph(preset_b)
+
+
+func set_preset_morph(active: bool, morph_t: float, y_val: float, y_target: int) -> void:
+	preset_morph_active = active
+	preset_morph_t = clampf(morph_t, 0.0, 1.0)
+	preset_morph_y = clampf(y_val, 0.0, 1.0)
+	preset_morph_y_target = clampi(y_target, 0, MorphYTarget.UNISON_DETUNE)
+
+
+func set_morph_audition(enabled: bool) -> void:
+	if _morph_audition_on == enabled:
+		return
+	_morph_audition_on = enabled
+	if enabled:
+		ensure_audio_started()
+		# Lush sustained 3-voice chord (root, fifth, upper minor/major 3rd) for live morph sculpting
+		var nx_notes: Array[float] = [0.1667, 0.4583, 0.6250]
+		for k in range(nx_notes.size()):
+			trigger_or_update_voice("morph_aud_%d" % k, nx_notes[k], 0.34)
+	else:
+		for k in range(3):
+			release_voice("morph_aud_%d" % k)
+
+
+func is_morph_audition_active() -> bool:
+	return _morph_audition_on
+
+
 static func xy_norm_to_pitch_bend_semi(norm_val: float) -> float:
 	var centered := (clampf(norm_val, 0.0, 1.0) - 0.5) * 2.0  # -1..1
 	if absf(centered) < 0.04:
@@ -841,7 +994,7 @@ func get_effective_midi_pitch_bend_semitones() -> float:
 	var pv := _get_primary_active_voice()
 	if pv != null:
 		if pv.is_theremin and pv.midi_anchor >= 0:
-			var cur_midi := SynthPresets.norm_x_to_midi(pv.norm_x, SynthPresets.ScaleMode.FREE, octave)
+			var cur_midi := SynthPresets.norm_x_to_midi(pv.norm_x, SynthPresets.ScaleMode.FREE, octave, root_semitone)
 			pb += (cur_midi - float(pv.midi_anchor))
 		elif pv.is_harp_pluck and not pv.harp_hold_id.is_empty():
 			pb += pv.harp_bend_semi
@@ -866,11 +1019,18 @@ func get_effective_midi_expression_norm() -> float:
 
 
 func get_effective_midi_mod_norm() -> float:
-	var m := clampf(_sm_vibrato + _sm_lfo_depth * 0.35 + (_sm_lfo1_pitch + _sm_lfo2_pitch) * 0.40, 0.0, 1.0)
+	var m := clampf(_sm_vibrato + midi_mod_wheel * 0.85 + _sm_lfo_depth * 0.35 + (_sm_lfo1_pitch + _sm_lfo2_pitch) * 0.40, 0.0, 1.0)
 	var pv := _get_primary_active_voice()
 	if pv != null and pv.is_harp_pluck and pv.harp_vib_amt > 0.005:
 		m = maxf(m, clampf(pv.harp_vib_amt * 2.0, 0.0, 1.0))
 	return m
+
+
+func _get_voice_base_midi(v: SynthVoice) -> float:
+	if v.is_midi_note:
+		return SynthPresets.snap_midi_to_scale(float(v.raw_midi_note + octave * 12), scale_mode, root_semitone)
+	var eff_scale := SynthPresets.ScaleMode.FREE if (v.is_theremin or theremin_mode) else scale_mode
+	return SynthPresets.norm_x_to_midi(v.norm_x, eff_scale, octave, root_semitone)
 
 
 func get_effective_resonance_norm() -> float:
@@ -912,14 +1072,14 @@ func capture_active_voices_for_midi() -> void:
 		if v.midi_key.is_empty():
 			continue
 		if v.is_theremin:
-			var tm := SynthPresets.norm_x_to_midi(v.norm_x, SynthPresets.ScaleMode.FREE, octave)
+			var tm := SynthPresets.norm_x_to_midi(v.norm_x, SynthPresets.ScaleMode.FREE, octave, root_semitone)
 			v.midi_anchor = clampi(int(round(tm)), 0, 127)
 			midi_recorder.record_source_notes(v.midi_key, [v.midi_anchor], maxf(v.target_amp, 0.25), 0)
 		elif v.is_harp_pluck:
 			if v.midi_anchor >= 0:
 				midi_recorder.record_source_notes(v.midi_key, [v.midi_anchor], maxf(v.target_amp, 0.25), 0)
 		elif not arp_enabled:
-			var bm := SynthPresets.norm_x_to_midi(v.norm_x, scale_mode, octave)
+			var bm := _get_voice_base_midi(v)
 			var notes := _compute_voice_midi_notes(v, bm)
 			midi_recorder.record_source_notes(v.midi_key, notes, maxf(v.target_amp, 0.35), 0)
 
@@ -957,7 +1117,7 @@ func _sync_midi_for_held_voices() -> void:
 		return
 	for v in _voices:
 		if (v.active or v.held_by_drone) and not (v.is_harp_pluck or v.is_theremin) and not v.midi_key.is_empty():
-			var base_midi := SynthPresets.norm_x_to_midi(v.norm_x, scale_mode, octave)
+			var base_midi := _get_voice_base_midi(v)
 			var notes := _compute_voice_midi_notes(v, base_midi)
 			midi_recorder.record_source_notes(v.midi_key, notes, maxf(v.target_amp, 0.35))
 
@@ -1122,6 +1282,10 @@ func apply_preset(preset: Dictionary) -> void:
 		set_arp_rhythm_length(int(preset.get("arp_rhythm_length", 8)))
 	if preset.has("arp_gate_length"):
 		arp_gate_length = clampf(float(preset.get("arp_gate_length", 0.72)), 0.15, 0.98)
+	if preset.has("arp_swing"):
+		arp_swing = clampf(float(preset.get("arp_swing", 0.0)), 0.0, 0.35)
+	if preset.has("arp_latch"):
+		set_arp_latch(bool(preset.get("arp_latch", false)))
 	set_drone_hold(bool(preset.get("drone", false)))
 	if active_voice_count > 0:
 		_preset_dip_phase = 1
@@ -1200,6 +1364,8 @@ func export_patch_snapshot(preset_name: String, category: String, accent: Color,
 		"arp_rhythm_preset": arp_rhythm_preset,
 		"arp_rhythm_length": arp_rhythm_length,
 		"arp_gate_length": snappedf(arp_gate_length, 0.01),
+		"arp_swing": snappedf(arp_swing, 0.01),
+		"arp_latch": arp_latch,
 		"drone": drone_hold,
 		"accent": accent,
 	}
@@ -1283,6 +1449,33 @@ func get_arp_rhythm_preset_name() -> String:
 	return "CUSTOM"
 
 
+func set_arp_latch(enabled: bool) -> void:
+	arp_latch = enabled
+	if not arp_latch:
+		clear_arp_latch_voices()
+
+
+func clear_arp_latch_voices() -> void:
+	for v in _voices:
+		if v.held_by_arp_latch:
+			if midi_recorder != null and not v.midi_key.is_empty():
+				midi_recorder.release_source_notes(v.midi_key)
+			v.held_by_arp_latch = false
+			v.active = false
+			v.env_stage = 3
+			v.id = ""
+			v.midi_key = ""
+			v.midi_anchor = -1
+	_arp_latch_wait_fresh = false
+
+
+func has_arp_latch_voices() -> bool:
+	for v in _voices:
+		if v.held_by_arp_latch:
+			return true
+	return false
+
+
 func set_drone_hold(enabled: bool) -> void:
 	drone_hold = enabled
 	if not drone_hold:
@@ -1321,9 +1514,8 @@ static func theremin_norm_y_to_amp(norm_y: float) -> float:
 
 func refresh_voice_pitches() -> void:
 	for v in _voices:
-		if v.active or v.held_by_drone:
-			var eff_scale := SynthPresets.ScaleMode.FREE if (v.is_theremin or theremin_mode) else scale_mode
-			var midi := SynthPresets.norm_x_to_midi(v.norm_x, eff_scale, octave)
+		if v.active or v.held_by_drone or v.held_by_arp_latch:
+			var midi := _get_voice_base_midi(v)
 			v.target_freq = SynthPresets.midi_to_freq(midi)
 	_sync_midi_for_held_voices()
 
@@ -1341,7 +1533,7 @@ func trigger_or_update_voice(voice_id: String, norm_x: float, norm_y: float) -> 
 	var ny := clampf(norm_y, 0.0, 1.0)
 	var is_th := theremin_mode or voice_id.begins_with("theremin")
 	var eff_scale := SynthPresets.ScaleMode.FREE if is_th else scale_mode
-	var midi := SynthPresets.norm_x_to_midi(nx, eff_scale, octave)
+	var midi := SynthPresets.norm_x_to_midi(nx, eff_scale, octave, root_semitone)
 	var freq := SynthPresets.midi_to_freq(midi)
 
 	var amp := 0.0
@@ -1361,6 +1553,8 @@ func trigger_or_update_voice(voice_id: String, norm_x: float, norm_y: float) -> 
 	var voice := _find_voice_by_id(voice_id)
 	var is_new := false
 	if voice == null:
+		if not is_th and arp_enabled and arp_latch and _arp_latch_wait_fresh:
+			clear_arp_latch_voices()
 		voice = _allocate_voice()
 		is_new = true
 		if midi_recorder != null and not voice.midi_key.is_empty():
@@ -1373,8 +1567,10 @@ func trigger_or_update_voice(voice_id: String, norm_x: float, norm_y: float) -> 
 
 	voice.active = true
 	voice.held_by_drone = false
+	voice.held_by_arp_latch = false
 	voice.is_harp_pluck = false
 	voice.is_theremin = is_th
+	voice.is_midi_note = false
 	voice.harp_hold_id = ""
 	voice.harp_pluck_env = 0.0
 	voice.harp_snap_amt = 0.0
@@ -1407,6 +1603,7 @@ func trigger_or_update_voice(voice_id: String, norm_x: float, norm_y: float) -> 
 				var c_now: Dictionary = prog_chords[posmod(prog_step, prog_chords.size())]
 				prog_chord_label = str(c_now.get("label", ""))
 		_init_voice_clickfree(voice, freq, cutoff, pan, 0.0 if is_th else amp)
+		note_triggered.emit(midi, clampf(amp, 0.25, 1.0), nx, ny)
 
 	# MIDI session recording for Synth, Theremin, Chords & Chord Progressions
 	if midi_recorder != null and midi_recorder.recording:
@@ -1424,6 +1621,255 @@ func trigger_or_update_voice(voice_id: String, norm_x: float, norm_y: float) -> 
 	var inst_freq := clampf(freq * eff_bend, 28.0, 8200.0)
 	primary_freq = inst_freq
 	primary_note = SynthPresets.midi_to_note_name(SynthPresets.freq_to_midi(inst_freq))
+	primary_volume = clampf(amp, 0.0, 1.0)
+	active_voice_count = maxi(active_voice_count, 1)
+
+
+func trigger_midi_note(voice_id: String, raw_midi: int, velocity_norm: float) -> void:
+	ensure_audio_started()
+	var clamped_raw := clampi(raw_midi, 0, 127)
+	var vel := clampf(velocity_norm, 0.05, 1.0)
+	var shifted_midi := float(clamped_raw + octave * 12)
+	var midi := SynthPresets.snap_midi_to_scale(shifted_midi, scale_mode, root_semitone)
+	var freq := SynthPresets.midi_to_freq(midi)
+
+	var base := SynthPresets.BASE_MIDI + float(octave) * 12.0 + float(posmod(root_semitone, 12))
+	var nx := clampf((midi - base) / SynthPresets.SPAN_SEMITONES, 0.02, 0.98)
+	var ny := clampf(1.0 - vel * 0.86, 0.08, 0.92)
+
+	# Velocity sensitivity maps MIDI velocity to voice gain and filter brightness
+	var amp := clampf(0.16 + 0.84 * vel, 0.12, 1.0)
+	var cutoff := clampf(0.14 + 0.84 * pow(vel, 0.95), 0.10, 0.98)
+	var pan := clampf((float(clamped_raw) - 60.0) / 36.0 * 0.55, -0.58, 0.58)
+
+	var had_active := active_voice_count > 0
+	var voice := _find_voice_by_id(voice_id)
+	var is_new := false
+	if voice == null:
+		if arp_enabled and arp_latch and _arp_latch_wait_fresh:
+			clear_arp_latch_voices()
+		voice = _allocate_voice()
+		is_new = true
+		if midi_recorder != null and not voice.midi_key.is_empty():
+			midi_recorder.release_source_notes(voice.midi_key)
+		voice.id = voice_id
+		voice.midi_key = "ext_%s" % voice_id
+		voice.midi_anchor = clampi(int(round(midi)), 0, 127)
+		voice.color_index = posmod(clamped_raw, SynthPresets.VOICE_COLORS.size())
+	else:
+		is_new = true  # Re-articulate Note On cleanly
+
+	voice.active = true
+	voice.held_by_drone = false
+	voice.held_by_arp_latch = false
+	voice.is_harp_pluck = false
+	voice.is_theremin = false
+	voice.is_midi_note = true
+	voice.raw_midi_note = clamped_raw
+	voice.harp_hold_id = ""
+	voice.harp_pluck_env = 0.0
+	voice.harp_snap_amt = 0.0
+	voice.harp_bright_amt = 0.0
+	voice.harp_flt_boost = 0.0
+	voice.harp_body_res = 0.0
+	voice.harp_bend_semi = 0.0
+	voice.harp_target_bend = 0.0
+	voice.harp_vib_amt = 0.0
+	_touch_seq += 1
+	voice.last_touch_order = _touch_seq
+	voice.auto_release_timer = -1.0
+	voice.stem_role = 1 if midi <= 48.0 else 0
+	voice.norm_x = nx
+	voice.norm_y = ny
+	voice.target_freq = freq
+	voice.target_amp = amp
+	voice.target_cutoff = cutoff
+	voice.target_pan = pan
+
+	if is_new:
+		if is_smart_chord_active() and prog_step_mode == 1:
+			var prog_chords := _get_active_prog_chords()
+			if not prog_chords.is_empty():
+				if _prog_touch_primed:
+					prog_step = (prog_step + 1) % prog_chords.size()
+				else:
+					_prog_touch_primed = true
+				var c_now: Dictionary = prog_chords[posmod(prog_step, prog_chords.size())]
+				prog_chord_label = str(c_now.get("label", ""))
+		var start_freq := freq
+		if had_active and glide_amount > 0.05 and _last_midi_freq > 20.0:
+			start_freq = _last_midi_freq
+		_init_voice_clickfree(voice, start_freq, cutoff, pan, amp)
+		voice.target_freq = freq
+		_last_midi_freq = freq
+		report_touch_velocity(vel)
+		note_triggered.emit(midi, vel, nx, ny)
+
+	if midi_recorder != null and midi_recorder.recording and not arp_enabled:
+		var notes := _compute_voice_midi_notes(voice, midi)
+		midi_recorder.retrigger_source_notes(voice.midi_key, notes, vel)
+
+	var eff_bend := pow(2.0, (_sm_pitch_bend + midi_pitch_bend) / 12.0)
+	var inst_freq := clampf(freq * eff_bend, 28.0, 8200.0)
+	primary_freq = inst_freq
+	primary_note = SynthPresets.midi_to_note_name(SynthPresets.freq_to_midi(inst_freq))
+	primary_volume = clampf(amp, 0.0, 1.0)
+	active_voice_count = maxi(active_voice_count, 1)
+
+
+func release_midi_note(voice_id: String, force_direct: bool = false) -> void:
+	if force_direct:
+		release_voice_direct(voice_id)
+	else:
+		release_voice(voice_id)
+
+
+func release_all_midi_voices() -> void:
+	for v in _voices:
+		if v.is_midi_note or v.held_by_arp_latch:
+			if midi_recorder != null and not v.midi_key.is_empty():
+				midi_recorder.release_source_notes(v.midi_key)
+			v.active = false
+			v.held_by_drone = false
+			v.held_by_arp_latch = false
+			v.is_midi_note = false
+			v.env_stage = 3
+			v.id = ""
+			v.midi_key = ""
+			v.midi_anchor = -1
+	_arp_latch_wait_fresh = false
+	_last_midi_freq = 0.0
+
+
+func trigger_chord_memory_notes(source_id: String, midis: Array[float], velocity: float = 0.85, strum_ms: float = 0.0) -> void:
+	ensure_audio_started()
+	release_chord_memory_source(source_id)
+	var vel := clampf(velocity, 0.12, 1.0)
+	var strum_sec := clampf(strum_ms, 0.0, 90.0) * 0.001
+	var count := mini(midis.size(), 6)
+	var midi_ints: Array[int] = []
+	for i in range(count):
+		var m := clampf(midis[i], 24.0, 108.0)
+		midi_ints.append(clampi(int(round(m)), 0, 127))
+		var v_id := "cm_%s_%d" % [source_id, i]
+		var human_vel := clampf(vel * (1.0 - float(i) * 0.035), 0.15, 1.0)
+		var delay_s := strum_sec * float(i)
+		if delay_s <= 0.001:
+			_fire_chord_memory_voice(v_id, m, human_vel, i, count)
+		else:
+			if _chord_strum_queue.size() >= 32:
+				_chord_strum_queue.pop_front()
+			_chord_strum_queue.append({
+				"delay": delay_s,
+				"source_id": source_id,
+				"voice_id": v_id,
+				"midi": m,
+				"vel": human_vel,
+				"idx": i,
+				"count": count,
+			})
+	if midi_recorder != null and midi_recorder.recording and not arp_enabled and not midi_ints.is_empty():
+		midi_recorder.retrigger_source_notes("cm_%s" % source_id, midi_ints, vel)
+
+
+func _fire_chord_memory_voice(voice_id: String, midi: float, vel: float, idx: int, total: int) -> void:
+	var freq := SynthPresets.midi_to_freq(midi)
+	var base := SynthPresets.BASE_MIDI + float(octave) * 12.0 + float(posmod(root_semitone, 12))
+	var nx := clampf((midi - base) / SynthPresets.SPAN_SEMITONES, 0.04, 0.96)
+	var ny := clampf(1.0 - vel * 0.82, 0.10, 0.90)
+	var spread := (float(idx) / maxf(float(total - 1), 1.0) - 0.5) * 0.72 if total > 1 else 0.0
+	var amp := clampf(0.18 + 0.76 * vel, 0.14, 0.96)
+	var cutoff := clampf(0.20 + 0.72 * vel, 0.12, 0.96)
+
+	var voice := _find_voice_by_id(voice_id)
+	if voice == null:
+		voice = _allocate_voice()
+		voice.id = voice_id
+		voice.midi_key = ""
+		voice.color_index = (idx + _color_counter) % SynthPresets.VOICE_COLORS.size()
+	voice.active = true
+	voice.held_by_drone = false
+	voice.held_by_arp_latch = false
+	voice.is_harp_pluck = false
+	voice.is_theremin = false
+	voice.is_midi_note = true
+	voice.raw_midi_note = clampi(int(round(midi)) - octave * 12, 0, 127)
+	voice.auto_release_timer = -1.0
+	voice.stem_role = 1 if midi <= 48.0 else 2
+	_touch_seq += 1
+	voice.last_touch_order = _touch_seq
+	voice.norm_x = nx
+	voice.norm_y = ny
+	voice.target_freq = freq
+	voice.target_amp = amp
+	voice.target_cutoff = cutoff
+	voice.target_pan = clampf(spread, -0.60, 0.60)
+	_init_voice_clickfree(voice, freq, cutoff, voice.target_pan, amp)
+	note_triggered.emit(midi, vel, nx, ny)
+	if idx == 0:
+		primary_freq = freq
+		primary_note = SynthPresets.midi_to_note_name(midi)
+		primary_volume = clampf(amp, 0.0, 1.0)
+	active_voice_count = maxi(active_voice_count, 1)
+
+
+func release_chord_memory_source(source_id: String) -> void:
+	var prefix := "cm_%s_" % source_id
+	for i in range(_chord_strum_queue.size() - 1, -1, -1):
+		if str(_chord_strum_queue[i].get("source_id", "")) == source_id:
+			_chord_strum_queue.remove_at(i)
+	for v in _voices:
+		if v.id.begins_with(prefix):
+			v.active = false
+			v.held_by_drone = false
+			v.held_by_arp_latch = false
+			v.is_midi_note = false
+			v.env_stage = 3
+			v.id = ""
+			v.midi_key = ""
+			v.midi_anchor = -1
+	if midi_recorder != null:
+		midi_recorder.release_source_notes("cm_%s" % source_id)
+
+
+func trigger_timed_midi_note(midi: float, velocity: float = 0.85, duration_ms: float = 450.0, voice_prefix: String = "llm") -> void:
+	ensure_audio_started()
+	_llm_voice_seq += 1
+	var v_id := "%s_%d" % [voice_prefix, _llm_voice_seq]
+	var clamped_m := clampf(midi, 24.0, 108.0)
+	var vel := clampf(velocity, 0.10, 1.0)
+	var freq := SynthPresets.midi_to_freq(clamped_m)
+	var base := SynthPresets.BASE_MIDI + float(octave) * 12.0 + float(posmod(root_semitone, 12))
+	var nx := clampf((clamped_m - base) / SynthPresets.SPAN_SEMITONES, 0.04, 0.96)
+	var ny := clampf(1.0 - vel * 0.82, 0.10, 0.90)
+	var amp := clampf(0.20 + 0.78 * vel, 0.14, 0.98)
+	var cutoff := clampf(0.18 + 0.76 * vel, 0.12, 0.96)
+	var pan := clampf((nx - 0.5) * 0.85, -0.55, 0.55)
+
+	var voice := _allocate_voice()
+	voice.id = v_id
+	voice.midi_key = ""
+	voice.color_index = _llm_voice_seq % SynthPresets.VOICE_COLORS.size()
+	voice.active = true
+	voice.held_by_drone = false
+	voice.held_by_arp_latch = false
+	voice.is_harp_pluck = false
+	voice.is_theremin = false
+	voice.is_midi_note = false
+	voice.auto_release_timer = clampf(duration_ms * 0.001, 0.04, 12.0)
+	voice.stem_role = 1 if clamped_m <= 48.0 else 0
+	_touch_seq += 1
+	voice.last_touch_order = _touch_seq
+	voice.norm_x = nx
+	voice.norm_y = ny
+	voice.target_freq = freq
+	voice.target_amp = amp
+	voice.target_cutoff = cutoff
+	voice.target_pan = pan
+	_init_voice_clickfree(voice, freq, cutoff, pan, amp)
+	note_triggered.emit(clamped_m, vel, nx, ny)
+	primary_freq = freq
+	primary_note = SynthPresets.midi_to_note_name(clamped_m)
 	primary_volume = clampf(amp, 0.0, 1.0)
 	active_voice_count = maxi(active_voice_count, 1)
 
@@ -1460,7 +1906,7 @@ func trigger_harp_pluck(base_midi: float, norm_x: float, norm_y: float, velocity
 	var ny := clampf(norm_y, 0.0, 1.0)
 	var vel := clampf(velocity, 0.22, 1.25)
 	var bright := clampf(pluck_brightness, 0.0, 1.0)
-	var seq := SynthPresets.get_harp_arp_notes(base_midi, scale_mode, arp_mode, arp_octaves, arp_enabled)
+	var seq := SynthPresets.get_harp_arp_notes(base_midi, scale_mode, arp_mode, arp_octaves, arp_enabled, root_semitone)
 	if seq.is_empty():
 		seq = [base_midi]
 
@@ -1556,6 +2002,7 @@ func _trigger_single_harp_note(midi: float, norm_x: float, norm_y: float, durati
 	voice.harp_noise_state = int(0x13579BDF ^ (_harp_voice_seq * 2654435761)) & 0x7FFFFFFF
 
 	_init_voice_clickfree(voice, freq, cutoff, pan, amp)
+	note_triggered.emit(midi, clampf(vel, 0.25, 1.15), nx, ny)
 
 	if midi_recorder != null and midi_recorder.recording:
 		midi_recorder.record_source_notes(voice.midi_key, [voice.midi_anchor], amp)
@@ -1636,6 +2083,9 @@ func trigger_sequencer_note(midi: float, velocity: float = 0.85, duration: float
 	voice.target_cutoff = cutoff
 	voice.target_pan = pan
 	_init_voice_clickfree(voice, freq, cutoff, pan, amp)
+	note_triggered.emit(midi, vel, nx, ny)
+	primary_freq = clampf(freq * pow(2.0, (_sm_pitch_bend + _sm_lfo_pitch_semi) / 12.0), 28.0, 8200.0)
+	primary_note = SynthPresets.midi_to_note_name(SynthPresets.freq_to_midi(primary_freq))
 
 	if midi_recorder != null and midi_recorder.recording:
 		midi_recorder.record_source_notes(voice.midi_key, [voice.midi_anchor], amp)
@@ -1681,6 +2131,9 @@ func trigger_pad_note(voice_id: String, midi: float, velocity: float = 0.78, pan
 	voice.target_pan = pan
 	if is_new:
 		_init_voice_clickfree(voice, freq, cutoff, pan, amp)
+		note_triggered.emit(midi, vel, nx, ny)
+	primary_freq = clampf(freq * pow(2.0, (_sm_pitch_bend + _sm_lfo_pitch_semi) / 12.0), 28.0, 8200.0)
+	primary_note = SynthPresets.midi_to_note_name(SynthPresets.freq_to_midi(primary_freq))
 
 	if midi_recorder != null and midi_recorder.recording:
 		midi_recorder.record_source_notes(voice.midi_key, [voice.midi_anchor], amp)
@@ -1694,7 +2147,19 @@ func release_voice(voice_id: String) -> void:
 	var voice := _find_voice_by_id(voice_id)
 	if voice == null:
 		return
-	if drone_hold:
+	if arp_enabled and arp_latch and not voice.is_harp_pluck and not voice.is_theremin:
+		voice.held_by_arp_latch = true
+		voice.active = false
+		voice.id = "arplatch_%d" % _color_counter
+		_color_counter += 1
+		var any_physical := false
+		for ov in _voices:
+			if ov.active and not ov.is_harp_pluck and not ov.is_theremin:
+				any_physical = true
+				break
+		if not any_physical:
+			_arp_latch_wait_fresh = true
+	elif drone_hold:
 		voice.held_by_drone = true
 		voice.active = false
 		voice.id = "drone_%d" % _color_counter
@@ -1704,6 +2169,7 @@ func release_voice(voice_id: String) -> void:
 			midi_recorder.release_source_notes(voice.midi_key)
 		voice.active = false
 		voice.held_by_drone = false
+		voice.held_by_arp_latch = false
 		voice.env_stage = 3
 		voice.id = ""
 		voice.midi_key = ""
@@ -1718,6 +2184,7 @@ func release_voice_direct(voice_id: String) -> void:
 		midi_recorder.release_source_notes(voice.midi_key)
 	voice.active = false
 	voice.held_by_drone = false
+	voice.held_by_arp_latch = false
 	voice.env_stage = 3
 	voice.id = ""
 	voice.midi_key = ""
@@ -1733,7 +2200,7 @@ func get_visual_voices() -> Array[Dictionary]:
 	var pool_idx := 0
 	var colors_n := SynthPresets.VOICE_COLORS.size()
 	for v in _voices:
-		if v.active or v.held_by_drone or v.current_amp > 0.02:
+		if v.active or v.held_by_drone or v.held_by_arp_latch or v.current_amp > 0.02:
 			var disp_freq := v.current_freq
 			if is_smart_chord_active() and not (v.is_harp_pluck or v.is_theremin):
 				disp_freq = clampf(disp_freq * _sm_prog_root_mult, 28.0, 8200.0)
@@ -1806,22 +2273,58 @@ func _update_bus_fx(dt: float) -> void:
 	var lerp_a := 1.0 - exp(-dt * 12.0)
 	var lerp_rev := 1.0 - exp(-dt * 8.5)
 	var rev_en_target := 1.0 if reverb_enabled else 0.0
-
-	_sm_rev_enabled = lerpf(_sm_rev_enabled, rev_en_target, lerp_a)
-	_sm_rev_room_size = lerpf(_sm_rev_room_size, clampf(reverb_room_size, 0.0, 1.0), lerp_rev)
-	_sm_rev_damping = lerpf(_sm_rev_damping, clampf(reverb_damping, 0.0, 1.0), lerp_rev)
-	_sm_rev_stereo_width = lerpf(_sm_rev_stereo_width, clampf(reverb_stereo_width, 0.0, 2.0), lerp_rev)
-	_sm_rev_spread = lerpf(_sm_rev_spread, float(rp.get("spread", 0.92)), lerp_rev)
-	_sm_rev_hipass = lerpf(_sm_rev_hipass, float(rp.get("hipass", 0.14)), lerp_rev)
-	_sm_rev_predelay_fb = lerpf(_sm_rev_predelay_fb, float(rp.get("predelay_feedback", 0.16)), lerp_rev)
+	var tgt_rev_room := clampf(reverb_room_size, 0.0, 1.0)
+	var tgt_rev_damp := clampf(reverb_damping, 0.0, 1.0)
+	var tgt_rev_width := clampf(reverb_stereo_width, 0.0, 2.0)
+	var tgt_rev_spread := float(rp.get("spread", 0.92))
+	var tgt_rev_hipass := float(rp.get("hipass", 0.14))
 	var base_wet_scale := float(rp.get("wet_scale", 0.56))
 	if reverb_preset == SynthPresets.ReverbPreset.OFF:
 		base_wet_scale = 0.56
+	var tgt_rev_dry_duck := float(rp.get("dry_duck", 0.18))
+	var tgt_rev_chorus_boost := float(rp.get("chorus_boost", 0.0)) * rev_en_target
+	var tgt_rev_echo_fb_bias := float(rp.get("echo_fb_bias", 0.0)) * rev_en_target
+	var eff_rev_base := reverb_mix
+	var eff_chorus_base := chorus_mix
+	var eff_det_base := detune
+
+	var pm_on := preset_morph_active and not _pm_a.is_empty() and not _pm_b.is_empty()
+	var pm_b := _sm_pm_blend if pm_on else 0.0
+	if pm_b > 0.001:
+		var mt := _sm_pm_t
+		var my := _sm_pm_y
+		rev_en_target = lerpf(rev_en_target, lerpf(float(_pm_a["reverb_enabled"]), float(_pm_b["reverb_enabled"]), mt), pm_b)
+		tgt_rev_room = lerpf(tgt_rev_room, lerpf(float(_pm_a["reverb_room_size"]), float(_pm_b["reverb_room_size"]), mt), pm_b)
+		tgt_rev_damp = lerpf(tgt_rev_damp, lerpf(float(_pm_a["reverb_damping"]), float(_pm_b["reverb_damping"]), mt), pm_b)
+		tgt_rev_width = lerpf(tgt_rev_width, lerpf(float(_pm_a["reverb_stereo_width"]), float(_pm_b["reverb_stereo_width"]), mt), pm_b)
+		tgt_rev_spread = lerpf(tgt_rev_spread, lerpf(float(_pm_a["rev_spread"]), float(_pm_b["rev_spread"]), mt), pm_b)
+		tgt_rev_hipass = lerpf(tgt_rev_hipass, lerpf(float(_pm_a["rev_hipass"]), float(_pm_b["rev_hipass"]), mt), pm_b)
+		base_wet_scale = lerpf(base_wet_scale, lerpf(float(_pm_a["rev_wet_scale"]), float(_pm_b["rev_wet_scale"]), mt), pm_b)
+		tgt_rev_dry_duck = lerpf(tgt_rev_dry_duck, lerpf(float(_pm_a["rev_dry_duck"]), float(_pm_b["rev_dry_duck"]), mt), pm_b)
+		tgt_rev_chorus_boost = lerpf(tgt_rev_chorus_boost, lerpf(float(_pm_a["rev_chorus_boost"]), float(_pm_b["rev_chorus_boost"]), mt), pm_b)
+		tgt_rev_echo_fb_bias = lerpf(tgt_rev_echo_fb_bias, lerpf(float(_pm_a["rev_echo_fb_bias"]), float(_pm_b["rev_echo_fb_bias"]), mt), pm_b)
+		eff_rev_base = lerpf(eff_rev_base, lerpf(float(_pm_a["reverb_mix"]), float(_pm_b["reverb_mix"]), mt), pm_b)
+		eff_chorus_base = lerpf(eff_chorus_base, lerpf(float(_pm_a["chorus_mix"]), float(_pm_b["chorus_mix"]), mt), pm_b)
+		eff_det_base = lerpf(eff_det_base, lerpf(float(_pm_a["detune"]), float(_pm_b["detune"]), mt), pm_b)
+		if preset_morph_y_target == MorphYTarget.REVERB_DEPTH:
+			eff_rev_base = lerpf(eff_rev_base, my, pm_b * 0.85)
+			if my > 0.05:
+				rev_en_target = maxf(rev_en_target, pm_b)
+		elif preset_morph_y_target == MorphYTarget.UNISON_DETUNE:
+			eff_det_base = lerpf(eff_det_base, my, pm_b * 0.85)
+
+	_sm_rev_enabled = lerpf(_sm_rev_enabled, rev_en_target, lerp_a)
+	_sm_rev_room_size = lerpf(_sm_rev_room_size, tgt_rev_room, lerp_rev)
+	_sm_rev_damping = lerpf(_sm_rev_damping, tgt_rev_damp, lerp_rev)
+	_sm_rev_stereo_width = lerpf(_sm_rev_stereo_width, tgt_rev_width, lerp_rev)
+	_sm_rev_spread = lerpf(_sm_rev_spread, tgt_rev_spread, lerp_rev)
+	_sm_rev_hipass = lerpf(_sm_rev_hipass, tgt_rev_hipass, lerp_rev)
+	_sm_rev_predelay_fb = lerpf(_sm_rev_predelay_fb, float(rp.get("predelay_feedback", 0.16)), lerp_rev)
 	_sm_rev_wet_scale = lerpf(_sm_rev_wet_scale, base_wet_scale, lerp_rev)
-	_sm_rev_dry_duck = lerpf(_sm_rev_dry_duck, float(rp.get("dry_duck", 0.18)), lerp_rev)
-	_sm_rev_chorus_boost = lerpf(_sm_rev_chorus_boost, float(rp.get("chorus_boost", 0.0)) * rev_en_target, lerp_rev)
+	_sm_rev_dry_duck = lerpf(_sm_rev_dry_duck, tgt_rev_dry_duck, lerp_rev)
+	_sm_rev_chorus_boost = lerpf(_sm_rev_chorus_boost, tgt_rev_chorus_boost, lerp_rev)
 	_sm_rev_delay_tone = lerpf(_sm_rev_delay_tone, float(rp.get("delay_tone", 0.42)), lerp_rev)
-	_sm_rev_echo_fb_bias = lerpf(_sm_rev_echo_fb_bias, float(rp.get("echo_fb_bias", 0.0)) * rev_en_target, lerp_rev)
+	_sm_rev_echo_fb_bias = lerpf(_sm_rev_echo_fb_bias, tgt_rev_echo_fb_bias, lerp_rev)
 
 	# Click-free predelay tap transition: gently dip wet to near-silence -> snap tap -> swell back
 	if _rev_switch_phase == 1:
@@ -1839,15 +2342,14 @@ func _update_bus_fx(dt: float) -> void:
 			_rev_switch_phase = 0
 
 	var rear_depth_rev := maxf(-_sm_spatial_z, 0.0) * 0.24
-	var eff_rev_base := reverb_mix
-	var xy_rev := _get_xy_param_norm(XyParam.REVERB_DEPTH)
-	if xy_rev >= 0.0:
-		eff_rev_base = lerpf(eff_rev_base, xy_rev, xy_weight)
-	var eff_det_base := detune
-	var xy_det := _get_xy_param_norm(XyParam.UNISON_DETUNE)
-	if xy_det >= 0.0:
-		eff_det_base = lerpf(eff_det_base, xy_det, xy_weight)
-	var target_chorus := clampf(chorus_mix + _sm_rev_chorus_boost + _macro_space_env * 0.42 + eff_det_base * 0.18, 0.0, 1.0)
+	if pm_b <= 0.001:
+		var xy_rev := _get_xy_param_norm(XyParam.REVERB_DEPTH)
+		if xy_rev >= 0.0:
+			eff_rev_base = lerpf(eff_rev_base, xy_rev, xy_weight)
+		var xy_det := _get_xy_param_norm(XyParam.UNISON_DETUNE)
+		if xy_det >= 0.0:
+			eff_det_base = lerpf(eff_det_base, xy_det, xy_weight)
+	var target_chorus := clampf(eff_chorus_base + _sm_rev_chorus_boost + _macro_space_env * 0.42 + eff_det_base * 0.18, 0.0, 1.0)
 	var target_reverb := clampf(eff_rev_base + rear_depth_rev + _macro_space_env * 0.48 + _macro_riser_env * 0.22 + maxf(mod_echo_offset, 0.0) * 0.45, 0.0, 1.0)
 	_sm_chorus = lerpf(_sm_chorus, target_chorus, lerp_a)
 	_sm_reverb = lerpf(_sm_reverb, target_reverb, lerp_a)
@@ -2064,6 +2566,25 @@ func _process(delta: float) -> void:
 				item["delay"] = rem
 			idx -= 1
 
+	# Advance scheduled Chord Memory strummed voices
+	if not _chord_strum_queue.is_empty():
+		var s_idx := _chord_strum_queue.size() - 1
+		while s_idx >= 0:
+			var s_item: Dictionary = _chord_strum_queue[s_idx]
+			var s_rem: float = float(s_item["delay"]) - dt
+			if s_rem <= 0.0:
+				_fire_chord_memory_voice(
+					str(s_item["voice_id"]),
+					float(s_item["midi"]),
+					float(s_item["vel"]),
+					int(s_item["idx"]),
+					int(s_item["count"])
+				)
+				_chord_strum_queue.remove_at(s_idx)
+			else:
+				s_item["delay"] = s_rem
+			s_idx -= 1
+
 	_update_bus_fx(dt)
 
 	if _playback == null:
@@ -2101,7 +2622,56 @@ func _fill_audio_chunked(total_frames: int) -> void:
 		remaining -= chunk
 
 
+func _compute_arp_pattern_index(total_steps: int) -> int:
+	var n := maxi(total_steps, 1)
+	var eff_idx := 0
+	match arp_mode:
+		SynthPresets.ArpMode.UP, SynthPresets.ArpMode.ORDER:
+			_arp_seq_idx = (_arp_seq_idx + 1) % n
+			eff_idx = _arp_seq_idx
+		SynthPresets.ArpMode.DOWN:
+			_arp_seq_idx = posmod(_arp_seq_idx - 1, n)
+			eff_idx = _arp_seq_idx
+		SynthPresets.ArpMode.UP_DOWN:
+			if n <= 1:
+				_arp_seq_idx = 0
+			else:
+				_arp_seq_idx += _arp_dir
+				if _arp_seq_idx >= n - 1:
+					_arp_seq_idx = n - 1
+					_arp_dir = -1
+				elif _arp_seq_idx <= 0:
+					_arp_seq_idx = 0
+					_arp_dir = 1
+			eff_idx = _arp_seq_idx
+		SynthPresets.ArpMode.RANDOM:
+			_arp_rng_seed = (_arp_rng_seed * 1664525 + 1013904223) & 0x7FFFFFFF
+			_arp_seq_idx = _arp_rng_seed % n
+			eff_idx = _arp_seq_idx
+		SynthPresets.ArpMode.CONVERGENT:
+			# Outside-in alternating from lowest & highest notes toward center: 0, N-1, 1, N-2, ...
+			_arp_seq_idx = (_arp_seq_idx + 1) % n
+			if (_arp_seq_idx & 1) == 0:
+				eff_idx = _arp_seq_idx >> 1
+			else:
+				eff_idx = (n - 1) - (_arp_seq_idx >> 1)
+		SynthPresets.ArpMode.DIVERGENT:
+			# Inside-out radiating from center notes toward lowest & highest: mid, mid+1, mid-1, ...
+			_arp_seq_idx = (_arp_seq_idx + 1) % n
+			var mid := (n - 1) >> 1
+			var d_off := (_arp_seq_idx + 1) >> 1
+			eff_idx = clampi(mid + d_off if (_arp_seq_idx & 1) == 1 else mid - d_off, 0, n - 1)
+		SynthPresets.ArpMode.CHORD_STAB:
+			_arp_seq_idx = (_arp_seq_idx + 1) % maxi(arp_octaves, 1)
+			eff_idx = _arp_seq_idx
+		_:
+			_arp_seq_idx = (_arp_seq_idx + 1) % n
+			eff_idx = _arp_seq_idx
+	return clampi(eff_idx, 0, n - 1)
+
+
 func _advance_arp_step(chord_semis: Array[float]) -> void:
+	_arp_step_parity = 1 - _arp_step_parity
 	var r_len := 16 if arp_rhythm_length >= 16 else 8
 	arp_rhythm_step = posmod(_arp_rhythm_cursor, r_len)
 	_arp_rhythm_cursor = (_arp_rhythm_cursor + 1) % 64
@@ -2131,117 +2701,131 @@ func _advance_arp_step(chord_semis: Array[float]) -> void:
 	var is_accent := (r_state == 2)
 	_arp_step_accent = 1.24 if is_accent else 1.0
 
-	var base_notes := chord_semis
-	if base_notes.size() <= 1 and arp_mode != SynthPresets.ArpMode.CHORD_STAB:
-		if scale_mode == SynthPresets.ScaleMode.MAJOR:
-			base_notes = [0.0, 4.0, 7.0]
-		elif scale_mode == SynthPresets.ScaleMode.PENTATONIC:
-			base_notes = [0.0, 3.0, 7.0, 10.0]
-		else:
-			base_notes = [0.0, 3.0, 7.0]
+	# Multi-note held chord pool (e.g. holding a chord on a live MIDI keyboard or multi-touch):
+	# Arpeggiate directly through the exact held notes across octaves!
+	if _arp_pool_count >= 2 and arp_mode != SynthPresets.ArpMode.CHORD_STAB:
+		var pool_n := _arp_pool_count
+		# Zero-allocation in-place insertion sort on small held note pool (<= MAX_VOICES)
+		var sort_by_order := (arp_mode == SynthPresets.ArpMode.ORDER)
+		for i in range(1, pool_n):
+			var key_m := _arp_pool_midis[i]
+			var key_o := _arp_pool_orders[i]
+			var j := i - 1
+			while j >= 0:
+				var cmp := (_arp_pool_orders[j] > key_o) if sort_by_order else (_arp_pool_midis[j] > key_m)
+				if not cmp:
+					break
+				_arp_pool_midis[j + 1] = _arp_pool_midis[j]
+				_arp_pool_orders[j + 1] = _arp_pool_orders[j]
+				j -= 1
+			_arp_pool_midis[j + 1] = key_m
+			_arp_pool_orders[j + 1] = key_o
 
-	var total_steps := maxi(base_notes.size() * arp_octaves, 1)
-	var eff_idx := 0
-	match arp_mode:
-		SynthPresets.ArpMode.UP:
-			_arp_seq_idx = (_arp_seq_idx + 1) % total_steps
-			eff_idx = _arp_seq_idx
-		SynthPresets.ArpMode.DOWN:
-			_arp_seq_idx = posmod(_arp_seq_idx - 1, total_steps)
-			eff_idx = _arp_seq_idx
-		SynthPresets.ArpMode.UP_DOWN:
-			if total_steps <= 1:
-				_arp_seq_idx = 0
-			else:
-				_arp_seq_idx += _arp_dir
-				if _arp_seq_idx >= total_steps - 1:
-					_arp_seq_idx = total_steps - 1
-					_arp_dir = -1
-				elif _arp_seq_idx <= 0:
-					_arp_seq_idx = 0
-					_arp_dir = 1
-			eff_idx = _arp_seq_idx
-		SynthPresets.ArpMode.RANDOM:
-			_arp_rng_seed = (_arp_rng_seed * 1664525 + 1013904223) & 0x7FFFFFFF
-			_arp_seq_idx = _arp_rng_seed % total_steps
-			eff_idx = _arp_seq_idx
-		SynthPresets.ArpMode.CONVERGENT:
-			# Outside-in alternating from lowest & highest notes toward the center: 0, N-1, 1, N-2, ...
-			_arp_seq_idx = (_arp_seq_idx + 1) % total_steps
-			if (_arp_seq_idx & 1) == 0:
-				eff_idx = _arp_seq_idx >> 1
-			else:
-				eff_idx = (total_steps - 1) - (_arp_seq_idx >> 1)
-		SynthPresets.ArpMode.CHORD_STAB:
-			_arp_seq_idx = (_arp_seq_idx + 1) % maxi(arp_octaves, 1)
-			eff_idx = _arp_seq_idx
-		SynthPresets.ArpMode.GENERATIVE:
+		var total_pool_steps := maxi(pool_n * arp_octaves, 1)
+		var p_idx := 0
+		if arp_mode == SynthPresets.ArpMode.GENERATIVE:
 			_gen_step_counter += 1
 			_arp_rng_seed = (_arp_rng_seed * 1664525 + 1013904223) & 0x7FFFFFFF
-			var r_val := float(_arp_rng_seed & 0xFFFF) / 65535.0
-			var vel := clampf(gen_touch_velocity, 0.0, 1.0)
-			var tilt_bright := clampf((mod_tilt_y + 1.0) * 0.5, 0.0, 1.0)
-			var gen_notes: Array[float] = []
-			if not _gen_active_chord.is_empty():
-				var raw_g: Array = _gen_active_chord.get("semis", [])
-				for sv in raw_g:
-					gen_notes.append(float(sv))
-			if gen_notes.is_empty():
-				gen_notes = base_notes
+			var rv := float(_arp_rng_seed & 0xFFFF) / 65535.0
+			var step_inc := 1 if rv < 0.65 else (2 if rv < 0.85 else -1)
+			_arp_seq_idx = posmod(_arp_seq_idx + step_inc, total_pool_steps)
+			p_idx = _arp_seq_idx
+		else:
+			p_idx = _compute_arp_pattern_index(total_pool_steps)
 
-			# Gentle touch velocity -> warm sparse groove with occasional musical ties
-			if vel < 0.28 and (_gen_step_counter % 4 == 3) and r_val < (0.55 - vel):
-				_gen_tie_step = true
-				arp_step_visual = _arp_seq_idx
-				return
+		arp_step_visual = p_idx
+		var note_i := p_idx % pool_n
+		var oct_i := int(p_idx / pool_n)
+		var target_midi := clampf(_arp_pool_midis[note_i] + float(oct_i) * 12.0, 24.0, 115.0)
+		_arp_pool_target_freq = SynthPresets.midi_to_freq(target_midi)
+		_arp_current_offset_semi = 0.0
+		_arp_target_pitch_mult = 1.0
+		_arp_pluck_stage = 1
 
-			# Melodic contour: weave through evolving chord tones + passing tones at high velocity
-			var note_semi := gen_notes[0]
-			var passing: Array = _gen_active_chord.get("passing", [])
-			if vel > 0.56 and not passing.is_empty() and (_gen_step_counter % 4 == 2) and r_val < (vel * 0.72):
-				note_semi = float(passing[_gen_step_counter % passing.size()])
-				_arp_seq_idx = posmod(_arp_seq_idx + 1, gen_notes.size())
-			else:
-				# Musical step-wise + skip contour
-				var step_inc := 1 if (r_val < 0.68) else (2 if r_val < 0.88 else -1)
-				if mod_tilt_x < -0.35 and r_val < 0.55:
-					step_inc = -1
-				_arp_seq_idx = posmod(_arp_seq_idx + step_inc, gen_notes.size())
-				note_semi = gen_notes[_arp_seq_idx]
+		if midi_recorder != null and midi_recorder.recording:
+			var out_vel_p := clampf(0.84 * (1.20 if is_accent else 1.0), 0.15, 1.0)
+			midi_recorder.retrigger_source_notes("arp", [clampi(int(round(target_midi)), 0, 127)], out_vel_p)
+			_arp_was_active_midi = true
+			_arp_midi_gate_open = true
+		return
 
-			# Dynamic octave jumps scaled by touch velocity, tilt brightness, and arp_octaves
-			var oct_jump := 0
-			if arp_octaves >= 2:
-				var leap_prob := clampf(0.12 + vel * 0.45 + tilt_bright * 0.22, 0.0, 0.85)
-				if (_gen_step_counter % 2 == 1) and r_val < leap_prob:
-					oct_jump = 1
-					if arp_octaves >= 3 and vel > 0.68 and r_val < (vel * 0.45):
-						oct_jump = 2
+	var base_notes := chord_semis
+	if base_notes.size() <= 1 and arp_mode != SynthPresets.ArpMode.CHORD_STAB:
+		if scale_mode == SynthPresets.ScaleMode.PENTATONIC or scale_mode == SynthPresets.ScaleMode.BLUES:
+			base_notes = [0.0, 3.0, 7.0, 10.0]
+		else:
+			base_notes = SynthPresets.get_chord_semitones(SynthPresets.ChordMode.TRIAD, scale_mode)
 
-			arp_step_visual = _arp_seq_idx + oct_jump * gen_notes.size()
-			_arp_current_offset_semi = note_semi + float(oct_jump) * 12.0
-			_arp_target_pitch_mult = pow(2.0, _arp_current_offset_semi / 12.0)
-			_arp_pluck_stage = 1
+	if arp_mode == SynthPresets.ArpMode.GENERATIVE:
+		_gen_step_counter += 1
+		_arp_rng_seed = (_arp_rng_seed * 1664525 + 1013904223) & 0x7FFFFFFF
+		var r_val := float(_arp_rng_seed & 0xFFFF) / 65535.0
+		var vel := clampf(gen_touch_velocity, 0.0, 1.0)
+		var tilt_bright := clampf((mod_tilt_y + 1.0) * 0.5, 0.0, 1.0)
+		var gen_notes: Array[float] = []
+		if not _gen_active_chord.is_empty():
+			var raw_g: Array = _gen_active_chord.get("semis", [])
+			for sv in raw_g:
+				gen_notes.append(float(sv))
+		if gen_notes.is_empty():
+			gen_notes = base_notes
 
-			if midi_recorder != null and midi_recorder.recording:
-				var gen_root := float(_gen_active_chord.get("root", 0.0)) if not is_smart_chord_active() else 0.0
-				if is_smart_chord_active():
-					var pc_g := _get_active_prog_chord()
-					if not pc_g.is_empty():
-						gen_root = float(pc_g.get("root", 0.0))
-				var arp_notes_g: Array[int] = []
-				var max_vel_g := clampf((0.58 + vel * 0.40) * (1.18 if is_accent else 1.0), 0.50, 1.0)
-				for v in _active_voices:
-					if (v.active or v.held_by_drone) and not (v.is_harp_pluck or v.is_theremin):
-						var bm_g := SynthPresets.norm_x_to_midi(v.norm_x, scale_mode, octave) + gen_root
-						var mn_g := clampi(int(round(bm_g + _arp_current_offset_semi)), 0, 127)
-						if not arp_notes_g.has(mn_g):
-							arp_notes_g.append(mn_g)
-				if not arp_notes_g.is_empty():
-					midi_recorder.retrigger_source_notes("arp", arp_notes_g, max_vel_g)
-					_arp_was_active_midi = true
-					_arp_midi_gate_open = true
+		# Gentle touch velocity -> warm sparse groove with occasional musical ties
+		if vel < 0.28 and (_gen_step_counter % 4 == 3) and r_val < (0.55 - vel):
+			_gen_tie_step = true
+			arp_step_visual = _arp_seq_idx
 			return
+
+		# Melodic contour: weave through evolving chord tones + passing tones at high velocity
+		var note_semi := gen_notes[0]
+		var passing: Array = _gen_active_chord.get("passing", [])
+		if vel > 0.56 and not passing.is_empty() and (_gen_step_counter % 4 == 2) and r_val < (vel * 0.72):
+			note_semi = float(passing[_gen_step_counter % passing.size()])
+			_arp_seq_idx = posmod(_arp_seq_idx + 1, gen_notes.size())
+		else:
+			# Musical step-wise + skip contour
+			var step_inc := 1 if (r_val < 0.68) else (2 if r_val < 0.88 else -1)
+			if mod_tilt_x < -0.35 and r_val < 0.55:
+				step_inc = -1
+			_arp_seq_idx = posmod(_arp_seq_idx + step_inc, gen_notes.size())
+			note_semi = gen_notes[_arp_seq_idx]
+
+		# Dynamic octave jumps scaled by touch velocity, tilt brightness, and arp_octaves
+		var oct_jump := 0
+		if arp_octaves >= 2:
+			var leap_prob := clampf(0.12 + vel * 0.45 + tilt_bright * 0.22, 0.0, 0.85)
+			if (_gen_step_counter % 2 == 1) and r_val < leap_prob:
+				oct_jump = 1
+				if arp_octaves >= 3 and vel > 0.68 and r_val < (vel * 0.45):
+					oct_jump = 2
+
+		arp_step_visual = _arp_seq_idx + oct_jump * gen_notes.size()
+		_arp_current_offset_semi = note_semi + float(oct_jump) * 12.0
+		_arp_target_pitch_mult = pow(2.0, _arp_current_offset_semi / 12.0)
+		_arp_pluck_stage = 1
+
+		if midi_recorder != null and midi_recorder.recording:
+			var gen_root := float(_gen_active_chord.get("root", 0.0)) if not is_smart_chord_active() else 0.0
+			if is_smart_chord_active():
+				var pc_g := _get_active_prog_chord()
+				if not pc_g.is_empty():
+					gen_root = float(pc_g.get("root", 0.0))
+			var arp_notes_g: Array[int] = []
+			var max_vel_g := clampf((0.58 + vel * 0.40) * (1.18 if is_accent else 1.0), 0.50, 1.0)
+			for v in _active_voices:
+				if (v.active or v.held_by_drone or v.held_by_arp_latch) and not (v.is_harp_pluck or v.is_theremin):
+					var bm_g := _get_voice_base_midi(v) + gen_root
+					var mn_g := clampi(int(round(bm_g + _arp_current_offset_semi)), 0, 127)
+					if not arp_notes_g.has(mn_g):
+						arp_notes_g.append(mn_g)
+			if not arp_notes_g.is_empty():
+				midi_recorder.retrigger_source_notes("arp", arp_notes_g, max_vel_g)
+				_arp_was_active_midi = true
+				_arp_midi_gate_open = true
+		return
+
+	var total_steps := maxi(base_notes.size() * arp_octaves, 1)
+	var eff_idx := _compute_arp_pattern_index(total_steps)
 
 	arp_step_visual = eff_idx
 	if arp_mode == SynthPresets.ArpMode.CHORD_STAB:
@@ -2264,8 +2848,8 @@ func _advance_arp_step(chord_semis: Array[float]) -> void:
 		var arp_notes: Array[int] = []
 		var max_vel := 0.65
 		for v in _active_voices:
-			if (v.active or v.held_by_drone) and not (v.is_harp_pluck or v.is_theremin):
-				var bm := SynthPresets.norm_x_to_midi(v.norm_x, scale_mode, octave) + prog_shift
+			if (v.active or v.held_by_drone or v.held_by_arp_latch) and not (v.is_harp_pluck or v.is_theremin):
+				var bm := _get_voice_base_midi(v) + prog_shift
 				max_vel = maxf(max_vel, v.target_amp)
 				if arp_mode == SynthPresets.ArpMode.CHORD_STAB:
 					for cs in chord_semis:
@@ -2299,6 +2883,9 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var best_drone_amp := -1.0
 	var best_rel_v: SynthVoice = null
 	var best_rel_amp := -1.0
+	_arp_pool_count = 0
+	_arp_leader_voice = null
+	var leader_min_midi := 999.0
 	for v in _voices:
 		if v.active and v.is_harp_pluck and v.auto_release_timer > 0.0:
 			v.auto_release_timer -= block_dt
@@ -2317,7 +2904,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 				best_active_order = v.last_touch_order
 				best_active_v = v
 			_active_voices.append(v)
-		elif v.held_by_drone:
+		elif v.held_by_drone or v.held_by_arp_latch:
 			count_active += 1
 			if v.current_amp >= best_drone_amp:
 				best_drone_amp = v.current_amp
@@ -2332,6 +2919,22 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			v.current_amp = 0.0
 			v.is_harp_pluck = false
 			v.is_theremin = false
+			v.is_midi_note = false
+			v.held_by_arp_latch = false
+			v.arp_solo_gain = 1.0
+
+		if (v.active or v.held_by_drone or v.held_by_arp_latch) and not (v.is_harp_pluck or v.is_theremin):
+			var vm := _get_voice_base_midi(v)
+			if _arp_pool_count < MAX_VOICES:
+				_arp_pool_midis[_arp_pool_count] = vm
+				_arp_pool_orders[_arp_pool_count] = v.last_touch_order
+				_arp_pool_count += 1
+			if vm < leader_min_midi:
+				leader_min_midi = vm
+				_arp_leader_voice = v
+
+	arp_pool_size = _arp_pool_count
+	_arp_pool_active = arp_enabled and (_arp_pool_count >= 2) and (arp_mode != SynthPresets.ArpMode.CHORD_STAB) and (_arp_leader_voice != null)
 
 	var primary_v: SynthVoice = best_active_v
 	if primary_v == null:
@@ -2342,15 +2945,20 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	if primary_v != null:
 		top_amp = primary_v.current_amp
 		top_vol = primary_v.smooth_target_amp if primary_v.is_theremin else primary_v.current_amp
-		var eff_bend_m := pow(2.0, _sm_pitch_bend / 12.0)
+		var eff_bend_m := pow(2.0, (_sm_pitch_bend + _sm_lfo_pitch_semi) / 12.0)
 		var eff_arp_m := 1.0
 		var eff_prog_m := 1.0
-		if not (primary_v.is_harp_pluck or primary_v.is_theremin):
+		if _arp_pool_active and _arp_leader_voice != null:
 			if is_smart_chord_active():
 				eff_prog_m = _sm_prog_root_mult
-			if arp_enabled and count_active > 0:
-				eff_arp_m = _arp_smooth_pitch_mult
-		top_freq = clampf(primary_v.current_freq * eff_bend_m * eff_arp_m * eff_prog_m, 28.0, 8200.0)
+			top_freq = clampf(_arp_pool_smooth_freq * eff_bend_m * eff_prog_m, 28.0, 8200.0)
+		else:
+			if not (primary_v.is_harp_pluck or primary_v.is_theremin):
+				if is_smart_chord_active():
+					eff_prog_m = _sm_prog_root_mult
+				if arp_enabled and count_active > 0:
+					eff_arp_m = _arp_smooth_pitch_mult
+			top_freq = clampf(primary_v.current_freq * eff_bend_m * eff_arp_m * eff_prog_m, 28.0, 8200.0)
 
 	active_voice_count = count_active
 	primary_freq = top_freq
@@ -2396,6 +3004,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			_sp_shadow_l = 0.0
 			_sp_shadow_r = 0.0
 			_sp_allpass_s = 0.0
+			_sp_side_lp = 0.0
 			_dc_x_l = 0.0
 			_dc_y_l = 0.0
 			_dc_x_r = 0.0
@@ -2505,6 +3114,16 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var echo_env_c := 1.0 - exp(-block_dt / 0.035)
 	var prog_glide_c := 1.0 - exp(-block_dt * 38.0)
 
+	# Smooth XY Preset Morph (State A <-> State B) controls at 94Hz -> zero zipper noise
+	var prev_pm_t := _sm_pm_t
+	var pm_ready := preset_morph_active and not _pm_a.is_empty() and not _pm_b.is_empty()
+	var pm_blend_target := 1.0 if pm_ready else 0.0
+	_sm_pm_blend += (pm_blend_target - _sm_pm_blend) * param_c
+	if _sm_pm_blend < 0.0005 and not pm_ready:
+		_sm_pm_blend = 0.0
+	_sm_pm_t += (preset_morph_t - _sm_pm_t) * param_c
+	_sm_pm_y += (preset_morph_y - _sm_pm_y) * param_c
+
 	var xy_cut := _get_xy_param_norm(XyParam.FILTER_CUTOFF)
 	var xy_res := _get_xy_param_norm(XyParam.RESONANCE)
 	var xy_echo := _get_xy_param_norm(XyParam.ECHO_MIX)
@@ -2515,53 +3134,170 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var xy_detune := _get_xy_param_norm(XyParam.UNISON_DETUNE)
 
 	var base_cutoff := clampf(filter_cutoff, 0.0, 1.0)
-	if xy_cut >= 0.0:
-		base_cutoff = lerpf(base_cutoff, clampf(xy_cut, 0.02, 0.98), xy_weight)
 	var base_res := filter_res
-	if xy_res >= 0.0:
-		base_res = lerpf(base_res, xy_res * 0.94, xy_weight)
+	var base_fenv := clampf(filter_env_amt, 0.0, 1.0)
+	var base_sub := sub_level
 	var base_drive := overdrive
 	var xy_warmth_boost := 0.0
-	if xy_drive >= 0.0:
-		base_drive = lerpf(base_drive, xy_drive, xy_weight)
-		xy_warmth_boost = xy_drive * 0.45 * xy_weight
 	var base_detune := detune
-	if xy_detune >= 0.0:
-		base_detune = lerpf(base_detune, xy_detune, xy_weight)
+	var base_bitcrush := bitcrush
 	var base_echo_mix := echo_mix
-	if xy_echo >= 0.0:
-		base_echo_mix = lerpf(base_echo_mix, xy_echo, xy_weight)
+	var base_echo_fb := echo_feedback
+	var base_delay_damp := clampf(delay_damping, 0.0, 1.0)
+	var base_ping_pong := 1.0 if delay_ping_pong else 0.0
+	var base_echo_en := 1.0 if echo_enabled else 0.0
+	var base_vinyl_wet := 1.0 if vinyl_enabled else 0.0
+	var base_vinyl_warmth := clampf(vinyl_warmth, 0.0, 1.0)
+	var base_vinyl_crackle := clampf(vinyl_crackle, 0.0, 1.0)
 	var base_stereo_w := clampf(stereo_width, 0.0, 2.0)
-	if xy_width >= 0.0:
-		base_stereo_w = lerpf(base_stereo_w, xy_width * 2.0, xy_weight)
 	var base_lfo_rate := lfo_rate
+	var base_lfo_depth := lfo_depth
 	var xy_lfo_depth_floor := 0.0
-	if xy_lfo_r >= 0.0:
-		var mapped_rate := 0.5 * pow(32.0, xy_lfo_r)
-		base_lfo_rate = lerpf(base_lfo_rate, mapped_rate, xy_weight)
-		xy_lfo_depth_floor = 0.34 * xy_weight
 	var xy_pitch_semi := 0.0
-	if xy_pitch >= 0.0:
-		xy_pitch_semi = xy_norm_to_pitch_bend_semi(xy_pitch) * xy_weight
-
-	var target_lfo_depth := clampf(maxf(lfo_depth, xy_lfo_depth_floor) + mod_wobble_offset + _macro_riser_env * 0.35, 0.0, 1.0)
-	var target_pitch_bend := mod_pitch_bend + xy_pitch_semi + (_macro_riser_env * 12.0 - _macro_drop_env * 12.0)
-	var sc_filter_dip := _sc_env * _sm_sc_wet * _sm_sc_depth * 0.09
-	var target_filter_off := mod_filter_offset + (_macro_riser_env * 0.35 - _macro_drop_env * 0.22) - sc_filter_dip
-	var target_drive := clampf(base_drive + _macro_drop_env * 0.45, 0.0, 1.0)
-	var target_sub := clampf(sub_level + _macro_drop_env * 0.48, 0.0, 1.0)
-	var target_bitcrush := clampf(bitcrush + mod_bitcrush_offset, 0.0, 0.92)
-	var target_echo_mix := clampf(base_echo_mix + mod_echo_offset + _macro_space_env * 0.32, 0.0, 1.0)
-	var target_delay_samples := clampf(get_effective_delay_seconds() * SAMPLE_RATE, 960.0, float(MAX_DELAY_SAMPLES - 8))
-	var target_delay_fb := clampf(echo_feedback + _sm_rev_echo_fb_bias + maxf(mod_echo_offset, 0.0) * 0.20 + mod_delay_fb_offset + _macro_space_env * 0.20, 0.0, 0.84)
-	var target_delay_damp := clampf(delay_damping, 0.0, 1.0)
-	var target_ping_pong := 1.0 if delay_ping_pong else 0.0
-	var echo_env_target := 1.0 if (echo_enabled or _macro_space_env > 0.1 or (xy_echo >= 0.0 and xy_echo > 0.03 and xy_weight > 0.05)) else 0.0
-	var target_vinyl_wet := 1.0 if (vinyl_enabled or xy_warmth_boost > 0.02) else 0.0
-	var target_vinyl_warmth := clampf(maxf(vinyl_warmth, xy_warmth_boost), 0.0, 1.0)
 	var target_lp_w := 1.0 if filter_mode == SynthPresets.FilterMode.LOWPASS else 0.0
 	var target_bp_w := 1.0 if filter_mode == SynthPresets.FilterMode.BANDPASS else 0.0
 	var target_hp_w := 1.0 if filter_mode == SynthPresets.FilterMode.HIGHPASS else 0.0
+	var base_rev_room := reverb_room_size
+	var base_rev_mix := reverb_mix
+	var base_rev_en := 1.0 if reverb_enabled else 0.0
+	var base_rev_damp := reverb_damping
+	var base_rev_width := reverb_stereo_width
+	var eff_attack := env_attack
+	var eff_decay := env_decay
+	var eff_sustain := env_sustain
+	var eff_release := env_release
+	var eff_glide := glide_amount
+
+	var pm_lfo_hz_ov := -1.0
+	if _sm_pm_blend > 0.001 and not _pm_a.is_empty() and not _pm_b.is_empty():
+		var mt := _sm_pm_t
+		var my := _sm_pm_y
+		var mb := _sm_pm_blend
+		var pm_cut := lerpf(float(_pm_a["filter_cutoff"]), float(_pm_b["filter_cutoff"]), mt)
+		var pm_res := lerpf(float(_pm_a["filter_res"]), float(_pm_b["filter_res"]), mt)
+		var pm_fenv := lerpf(float(_pm_a["filter_env"]), float(_pm_b["filter_env"]), mt)
+		var pm_sub := lerpf(float(_pm_a["sub_level"]), float(_pm_b["sub_level"]), mt)
+		var pm_det := lerpf(float(_pm_a["detune"]), float(_pm_b["detune"]), mt)
+		var pm_drv := lerpf(float(_pm_a["overdrive"]), float(_pm_b["overdrive"]), mt)
+		var pm_cr := lerpf(float(_pm_a["bitcrush"]), float(_pm_b["bitcrush"]), mt)
+		var pm_vwet := lerpf(float(_pm_a["vinyl_wet"]), float(_pm_b["vinyl_wet"]), mt)
+		var pm_vwarm := lerpf(float(_pm_a["vinyl_warmth"]), float(_pm_b["vinyl_warmth"]), mt)
+		var pm_vcrk := lerpf(float(_pm_a["vinyl_crackle"]), float(_pm_b["vinyl_crackle"]), mt)
+		var pm_emix := lerpf(float(_pm_a["echo_mix"]), float(_pm_b["echo_mix"]), mt)
+		var pm_efb := lerpf(float(_pm_a["echo_feedback"]), float(_pm_b["echo_feedback"]), mt)
+		var pm_edmp := lerpf(float(_pm_a["delay_damping"]), float(_pm_b["delay_damping"]), mt)
+		var pm_epp := lerpf(float(_pm_a["delay_ping_pong"]), float(_pm_b["delay_ping_pong"]), mt)
+		var pm_een := lerpf(float(_pm_a["echo_enabled"]), float(_pm_b["echo_enabled"]), mt)
+		var pm_ld := lerpf(float(_pm_a["lfo_depth"]), float(_pm_b["lfo_depth"]), mt)
+		var pm_lr := lerpf(float(_pm_a["lfo_rate"]), float(_pm_b["lfo_rate"]), mt)
+		var pm_rroom := lerpf(float(_pm_a["reverb_room_size"]), float(_pm_b["reverb_room_size"]), mt)
+		var pm_rmix := lerpf(float(_pm_a["reverb_mix"]), float(_pm_b["reverb_mix"]), mt)
+		var pm_ren := lerpf(float(_pm_a["reverb_enabled"]), float(_pm_b["reverb_enabled"]), mt)
+		var pm_rdamp := lerpf(float(_pm_a["reverb_damping"]), float(_pm_b["reverb_damping"]), mt)
+		var pm_rwidth := lerpf(float(_pm_a["reverb_stereo_width"]), float(_pm_b["reverb_stereo_width"]), mt)
+		var pm_sw := clampf(pm_rwidth, 0.2, 2.0)
+
+		var fm_a := int(_pm_a["filter_mode"])
+		var fm_b := int(_pm_b["filter_mode"])
+		var pm_lp := lerpf(1.0 if fm_a == SynthPresets.FilterMode.LOWPASS else 0.0, 1.0 if fm_b == SynthPresets.FilterMode.LOWPASS else 0.0, mt)
+		var pm_bp := lerpf(1.0 if fm_a == SynthPresets.FilterMode.BANDPASS else 0.0, 1.0 if fm_b == SynthPresets.FilterMode.BANDPASS else 0.0, mt)
+		var pm_hp := lerpf(1.0 if fm_a == SynthPresets.FilterMode.HIGHPASS else 0.0, 1.0 if fm_b == SynthPresets.FilterMode.HIGHPASS else 0.0, mt)
+
+		# Apply Y-axis expression / macro cleanly on top of the A<->B morphed state
+		match preset_morph_y_target:
+			MorphYTarget.BRIGHTNESS:
+				# Centered at Y=0.5 (neutral preset cutoff), Y=1 brightens, Y=0 darkens
+				pm_cut = clampf(pm_cut + (my - 0.5) * 0.72, 0.02, 0.98)
+			MorphYTarget.RESONANCE:
+				pm_res = lerpf(pm_res, my * 0.94, 0.85)
+			MorphYTarget.REVERB_DEPTH:
+				pm_rmix = lerpf(pm_rmix, my, 0.85)
+				if my > 0.05:
+					pm_ren = maxf(pm_ren, 1.0)
+			MorphYTarget.ECHO_MIX:
+				pm_emix = lerpf(pm_emix, my, 0.85)
+				if my > 0.05:
+					pm_een = maxf(pm_een, 1.0)
+			MorphYTarget.DRIVE_WARMTH:
+				pm_drv = lerpf(pm_drv, my, 0.85)
+				xy_warmth_boost = my * 0.42 * mb
+			MorphYTarget.STEREO_WIDTH:
+				pm_sw = lerpf(pm_sw, my * 2.0, 0.85)
+			MorphYTarget.LFO_RATE:
+				var y_rate := 0.5 * pow(32.0, my)
+				pm_lr = lerpf(pm_lr, y_rate, 0.85)
+				pm_lfo_hz_ov = y_rate
+				xy_lfo_depth_floor = 0.28 * mb
+			MorphYTarget.UNISON_DETUNE:
+				pm_det = lerpf(pm_det, my, 0.85)
+
+		base_cutoff = lerpf(base_cutoff, pm_cut, mb)
+		base_res = lerpf(base_res, pm_res, mb)
+		base_fenv = lerpf(base_fenv, pm_fenv, mb)
+		base_sub = lerpf(base_sub, pm_sub, mb)
+		base_detune = lerpf(base_detune, pm_det, mb)
+		base_drive = lerpf(base_drive, pm_drv, mb)
+		base_bitcrush = lerpf(base_bitcrush, pm_cr, mb)
+		base_vinyl_wet = lerpf(base_vinyl_wet, pm_vwet, mb)
+		base_vinyl_warmth = lerpf(base_vinyl_warmth, pm_vwarm, mb)
+		base_vinyl_crackle = lerpf(base_vinyl_crackle, pm_vcrk, mb)
+		base_echo_mix = lerpf(base_echo_mix, pm_emix, mb)
+		base_echo_fb = lerpf(base_echo_fb, pm_efb, mb)
+		base_delay_damp = lerpf(base_delay_damp, pm_edmp, mb)
+		base_ping_pong = lerpf(base_ping_pong, pm_epp, mb)
+		base_echo_en = lerpf(base_echo_en, pm_een, mb)
+		base_lfo_depth = lerpf(base_lfo_depth, pm_ld, mb)
+		base_lfo_rate = lerpf(base_lfo_rate, pm_lr, mb)
+		base_stereo_w = lerpf(base_stereo_w, pm_sw, mb)
+		target_lp_w = lerpf(target_lp_w, pm_lp, mb)
+		target_bp_w = lerpf(target_bp_w, pm_bp, mb)
+		target_hp_w = lerpf(target_hp_w, pm_hp, mb)
+		base_rev_room = lerpf(base_rev_room, pm_rroom, mb)
+		base_rev_mix = lerpf(base_rev_mix, pm_rmix, mb)
+		base_rev_en = lerpf(base_rev_en, pm_ren, mb)
+		base_rev_damp = lerpf(base_rev_damp, pm_rdamp, mb)
+		base_rev_width = lerpf(base_rev_width, pm_rwidth, mb)
+		eff_attack = lerpf(eff_attack, lerpf(float(_pm_a["attack"]), float(_pm_b["attack"]), mt), mb)
+		eff_decay = lerpf(eff_decay, lerpf(float(_pm_a["decay"]), float(_pm_b["decay"]), mt), mb)
+		eff_sustain = lerpf(eff_sustain, lerpf(float(_pm_a["sustain"]), float(_pm_b["sustain"]), mt), mb)
+		eff_release = lerpf(eff_release, lerpf(float(_pm_a["release"]), float(_pm_b["release"]), mt), mb)
+		eff_glide = lerpf(eff_glide, lerpf(float(_pm_a["glide"]), float(_pm_b["glide"]), mt), mb)
+	else:
+		if xy_cut >= 0.0:
+			base_cutoff = lerpf(base_cutoff, clampf(xy_cut, 0.02, 0.98), xy_weight)
+		if xy_res >= 0.0:
+			base_res = lerpf(base_res, xy_res * 0.94, xy_weight)
+		if xy_drive >= 0.0:
+			base_drive = lerpf(base_drive, xy_drive, xy_weight)
+			xy_warmth_boost = xy_drive * 0.45 * xy_weight
+		if xy_detune >= 0.0:
+			base_detune = lerpf(base_detune, xy_detune, xy_weight)
+		if xy_echo >= 0.0:
+			base_echo_mix = lerpf(base_echo_mix, xy_echo, xy_weight)
+		if xy_width >= 0.0:
+			base_stereo_w = lerpf(base_stereo_w, xy_width * 2.0, xy_weight)
+		if xy_lfo_r >= 0.0:
+			var mapped_rate := 0.5 * pow(32.0, xy_lfo_r)
+			base_lfo_rate = lerpf(base_lfo_rate, mapped_rate, xy_weight)
+			xy_lfo_depth_floor = 0.34 * xy_weight
+		if xy_pitch >= 0.0:
+			xy_pitch_semi = xy_norm_to_pitch_bend_semi(xy_pitch) * xy_weight
+
+	var target_lfo_depth := clampf(maxf(base_lfo_depth, xy_lfo_depth_floor) + mod_wobble_offset + midi_mod_wheel * 0.45 + _macro_riser_env * 0.35, 0.0, 1.0)
+	var target_pitch_bend := mod_pitch_bend + midi_pitch_bend + xy_pitch_semi + (_macro_riser_env * 12.0 - _macro_drop_env * 12.0)
+	var sc_filter_dip := _sc_env * _sm_sc_wet * _sm_sc_depth * 0.09
+	var target_filter_off := mod_filter_offset + (_macro_riser_env * 0.35 - _macro_drop_env * 0.22) - sc_filter_dip
+	var target_drive := clampf(base_drive + _macro_drop_env * 0.45, 0.0, 1.0)
+	var target_sub := clampf(base_sub + _macro_drop_env * 0.48, 0.0, 1.0)
+	var target_bitcrush := clampf(base_bitcrush + mod_bitcrush_offset, 0.0, 0.92)
+	var target_echo_mix := clampf(base_echo_mix + mod_echo_offset + _macro_space_env * 0.32, 0.0, 1.0)
+	var target_delay_samples := clampf(get_effective_delay_seconds() * SAMPLE_RATE, 960.0, float(MAX_DELAY_SAMPLES - 8))
+	var target_delay_fb := clampf(base_echo_fb + _sm_rev_echo_fb_bias + maxf(mod_echo_offset, 0.0) * 0.20 + mod_delay_fb_offset + _macro_space_env * 0.20, 0.0, 0.84)
+	var target_delay_damp := clampf(base_delay_damp, 0.0, 1.0)
+	var target_ping_pong := clampf(base_ping_pong, 0.0, 1.0)
+	var echo_env_target := clampf(maxf(base_echo_en, 1.0 if (_macro_space_env > 0.1 or (xy_echo >= 0.0 and xy_echo > 0.03 and xy_weight > 0.05)) else 0.0), 0.0, 1.0)
+	var target_vinyl_wet := clampf(maxf(base_vinyl_wet, 1.0 if xy_warmth_boost > 0.02 else 0.0), 0.0, 1.0)
+	var target_vinyl_warmth := clampf(maxf(base_vinyl_warmth, xy_warmth_boost), 0.0, 1.0)
 	var target_poly_scale := 1.0 / sqrt(maxf(float(maxi(_active_voices.size(), 1)), 1.0))
 
 	var prev_pitch_bend := _sm_pitch_bend
@@ -2599,8 +3335,9 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	_sm_pitch_bend += (target_pitch_bend - _sm_pitch_bend) * param_c
 	_sm_filter_offset += (target_filter_off - _sm_filter_offset) * param_c
 	_sm_filter_cutoff += (base_cutoff - _sm_filter_cutoff) * param_c
-	_sm_filter_env += (clampf(filter_env_amt, 0.0, 1.0) - _sm_filter_env) * param_c
-	_sm_vibrato += (mod_vibrato - _sm_vibrato) * param_c
+	_sm_filter_env += (base_fenv - _sm_filter_env) * param_c
+	var target_vibrato := clampf(mod_vibrato + midi_mod_wheel * 0.85, 0.0, 1.0)
+	_sm_vibrato += (target_vibrato - _sm_vibrato) * param_c
 	_sm_lfo_depth += (target_lfo_depth - _sm_lfo_depth) * param_c
 	_sm_lfo_rate += (base_lfo_rate - _sm_lfo_rate) * param_c
 	var swept_res := _advance_res_sweep(block_dt, base_res)
@@ -2611,7 +3348,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	_sm_bitcrush += (target_bitcrush - _sm_bitcrush) * param_c
 	_sm_vinyl_wet += (target_vinyl_wet - _sm_vinyl_wet) * param_c
 	_sm_vinyl_warmth += (target_vinyl_warmth - _sm_vinyl_warmth) * param_c
-	_sm_vinyl_crackle += (clampf(vinyl_crackle, 0.0, 1.0) - _sm_vinyl_crackle) * param_c
+	_sm_vinyl_crackle += (base_vinyl_crackle - _sm_vinyl_crackle) * param_c
 	_sm_echo_mix += (target_echo_mix - _sm_echo_mix) * param_c
 	_sm_echo_fb += (target_delay_fb - _sm_echo_fb) * param_c
 	_sm_delay_damp += (target_delay_damp - _sm_delay_damp) * param_c
@@ -2637,11 +3374,11 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	_sm_tube_drive += (target_tube_drive - _sm_tube_drive) * param_c
 	_sm_lim_wet += (target_lim_wet - _sm_lim_wet) * param_c
 	_sm_lim_ceil += (target_lim_ceil - _sm_lim_ceil) * param_c
-	var target_er_room := clampf(reverb_room_size + _macro_space_env * 0.08, 0.0, 1.0)
-	var target_er_wet := (clampf(reverb_mix + _macro_space_env * 0.30, 0.0, 1.0) * (0.18 + 0.18 * target_er_room)) if reverb_enabled else 0.0
+	var target_er_room := clampf(base_rev_room + _macro_space_env * 0.08, 0.0, 1.0)
+	var target_er_wet := clampf(base_rev_mix + _macro_space_env * 0.30, 0.0, 1.0) * (0.18 + 0.18 * target_er_room) * clampf(base_rev_en, 0.0, 1.0)
 	var target_er_scale := lerpf(0.26, 1.0, target_er_room)
-	var target_er_damp := clampf(reverb_damping - _macro_space_env * 0.10, 0.0, 1.0)
-	var target_er_width := clampf(reverb_stereo_width, 0.0, 2.0)
+	var target_er_damp := clampf(base_rev_damp - _macro_space_env * 0.10, 0.0, 1.0)
+	var target_er_width := clampf(base_rev_width, 0.0, 2.0)
 	_sm_er_wet += (target_er_wet - _sm_er_wet) * param_c
 	_sm_er_scale += (target_er_scale - _sm_er_scale) * delay_time_c
 	_sm_er_damp += (target_er_damp - _sm_er_damp) * param_c
@@ -2656,7 +3393,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 
 	# Advance LFO matrix, legacy wobble LFO, vibrato & analog tape wow/flutter smoothly over the 10.6ms sub-block
 	var prev_lfo_pitch_semi := _sm_lfo_pitch_semi
-	var xy_lfo_hz_ov := (0.5 * pow(32.0, xy_lfo_r)) if xy_lfo_r >= 0.0 else -1.0
+	var xy_lfo_hz_ov := pm_lfo_hz_ov if pm_lfo_hz_ov > 0.0 else ((0.5 * pow(32.0, xy_lfo_r)) if xy_lfo_r >= 0.0 else -1.0)
 	_advance_lfo_matrix(block_dt, xy_lfo_hz_ov)
 
 	var lfo_rate_eff := _sm_lfo_rate * (1.0 + mod_vibrato * 0.6 + _macro_riser_env * 1.2)
@@ -2679,7 +3416,10 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	# Arpeggiator + Chord Progression + waveform-switch envelope pre-pass (zero-allocation chord buffer)
 	var shared_bpm := beat_engine.bpm if beat_engine != null else 118.0
 	var arp_div: float = SynthPresets.ARP_RATE_DIVS[clampi(arp_rate, 0, SynthPresets.ARP_RATE_DIVS.size() - 1)]
-	var arp_step_samples := maxf((60.0 / maxf(shared_bpm, 60.0)) * SAMPLE_RATE / arp_div, 320.0)
+	var base_arp_step := maxf((60.0 / maxf(shared_bpm, 60.0)) * SAMPLE_RATE / arp_div, 320.0)
+	_sm_arp_swing += (clampf(arp_swing, 0.0, 0.35) - _sm_arp_swing) * param_c
+	var eff_arp_swing := _sm_arp_swing
+	var arp_step_samples := maxf(base_arp_step * ((1.0 + eff_arp_swing) if (_arp_step_parity == 0) else (1.0 - eff_arp_swing)), 260.0)
 	var eff_gate_len := clampf(arp_gate_length, 0.15, 0.98)
 
 	_chord_semis_buf.clear()
@@ -2748,6 +3488,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var pluck_stage := _arp_pluck_stage
 	var accent_env := _arp_accent_env
 	var arp_pitch := _arp_smooth_pitch_mult
+	var pool_freq := _arp_pool_smooth_freq
 	var wf_xf := _wf_xfade
 	var wf_sw := _wf_switching
 
@@ -2766,6 +3507,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			if _arp_sample_accum >= arp_step_samples:
 				_arp_sample_accum -= arp_step_samples
 				_advance_arp_step(chord_semis)
+				arp_step_samples = maxf(base_arp_step * ((1.0 + eff_arp_swing) if (_arp_step_parity == 0) else (1.0 - eff_arp_swing)), 260.0)
 				if not _gen_tie_step and not _arp_step_tie and not _arp_step_rest:
 					pluck_stage = 1
 			var is_tied := _gen_tie_step or _arp_step_tie
@@ -2783,11 +3525,14 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			elif pluck_stage == 2:
 				pluck_env += (0.58 - pluck_env) * arp_dec_coeff
 			arp_pitch += (_arp_target_pitch_mult - arp_pitch) * arp_pitch_c
+			if _arp_pool_active:
+				pool_freq += (_arp_pool_target_freq - pool_freq) * arp_pitch_c
 		else:
 			gate_env += (1.0 - gate_env) * 0.020
 			pluck_env += (1.0 - pluck_env) * 0.020
 			accent_env += (1.0 - accent_env) * 0.020
 			pluck_stage = 0
+			_arp_step_parity = 0
 			_arp_step_rest = false
 			_arp_step_tie = false
 			_arp_step_accent = 1.0
@@ -2819,24 +3564,34 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	_arp_pluck_stage = pluck_stage
 	_arp_accent_env = accent_env
 	_arp_smooth_pitch_mult = arp_pitch
+	_arp_pool_smooth_freq = pool_freq
 	_wf_xfade = wf_xf
 	_wf_switching = wf_sw
 
 	# --- Voice-Outer / Sample-Inner Synthesis (registers stay local -> 3.5x faster in WASM!) ---
-	var atk_step := inv_sr / maxf(env_attack, 0.006)
-	var dec_coeff := 1.0 - exp(-inv_sr / maxf(env_decay, 0.03))
-	var rel_coeff := 1.0 - exp(-inv_sr / maxf(env_release, 0.04))
+	var atk_step := inv_sr / maxf(eff_attack, 0.006)
+	var dec_coeff := 1.0 - exp(-inv_sr / maxf(eff_decay, 0.03))
+	var rel_coeff := 1.0 - exp(-inv_sr / maxf(eff_release, 0.04))
 	var busy_rel_coeff := minf(rel_coeff * 2.2, 0.08) if _active_voices.size() > 6 else rel_coeff
 	var amp_smooth_c := 1.0 - exp(-inv_sr * 75.0)
 	var th_amp_smooth_c := 1.0 - exp(-inv_sr * 55.0)
-	var glide_hz := lerpf(85.0, 3.8, clampf(glide_amount, 0.0, 1.0))
+	var glide_hz := lerpf(85.0, 3.8, clampf(eff_glide, 0.0, 1.0))
 	var glide_c := 1.0 - exp(-block_dt * glide_hz)
-	var th_glide_hz := lerpf(48.0, 10.0, clampf(glide_amount, 0.0, 1.0))
+	var th_glide_hz := lerpf(48.0, 10.0, clampf(eff_glide, 0.0, 1.0))
 	var th_glide_c := 1.0 - exp(-block_dt * th_glide_hz)
 	var cutoff_c := 1.0 - exp(-block_dt * 34.0)
 	var pan_c := 1.0 - exp(-block_dt * 50.0)
 
 	var wf := _active_wf
+	var wf_b := wf
+	var use_wf_morph := false
+	var pm_t_start := prev_pm_t
+	var pm_t_step := (_sm_pm_t - prev_pm_t) * inv_n
+	if _sm_pm_blend > 0.01 and not _pm_a.is_empty() and not _pm_b.is_empty():
+		wf = int(_pm_a["waveform"])
+		wf_b = int(_pm_b["waveform"])
+		if wf != wf_b:
+			use_wf_morph = true
 	var sin_lut := _sin_lut
 	var det_offset := _sm_detune * 0.0135
 	# Smoothly crossfade unison & chord layers as polyphony changes (zero hard-toggle clicks!)
@@ -2855,7 +3610,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var use_sub := _sm_sub > 0.008
 	var sub_amt := _sm_sub * 0.54
 	var target_lad_k := clampf(_sm_res * 3.62, 0.0, 3.62)
-	var lad_bass_comp := 1.0 + _sm_res * 0.22
+	var lad_bass_comp := 1.0 + _sm_res * 0.28
 	var cutoff_bias := (_sm_filter_cutoff - 0.50) * 0.90
 	var d_lp_w := (_sm_lp_w - prev_lp_w) * inv_n
 	var d_bp_w := (_sm_bp_w - prev_bp_w) * inv_n
@@ -2875,8 +3630,13 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			continue
 
 		# Smooth voice pitch, cutoff, pan across the sub-block (interpolated per-sample!)
+		var bypass_arp := v.is_harp_pluck or v.is_theremin
+		var is_pool_leader := _arp_pool_active and not bypass_arp and (v == _arp_leader_voice)
 		var f_start := v.current_freq
-		if v.is_theremin:
+		if is_pool_leader:
+			var pool_glide_c := 1.0 - exp(-block_dt * 120.0)
+			v.current_freq += (_arp_pool_smooth_freq - v.current_freq) * pool_glide_c
+		elif v.is_theremin:
 			var log_cur := log(maxf(v.current_freq, 20.0))
 			var log_tgt := log(maxf(v.target_freq, 20.0))
 			v.current_freq = exp(log_cur + (log_tgt - log_cur) * th_glide_c)
@@ -2913,7 +3673,15 @@ func _fill_audio_buffer(num_frames: int) -> void:
 				harp_pitch_mult = pow(2.0, total_harp_semi / 12.0)
 			harp_flt_env = v.harp_flt_boost * v.harp_pluck_env
 
-		var env_sweep := v.env_val * _sm_filter_env * 0.46
+		# Predict end-of-subblock envelope so fast percussive attacks sweep the ladder filter immediately (zero 10ms lag)
+		var end_env := v.env_val
+		if v.env_stage == 1:
+			end_env = minf(v.env_val + atk_step * float(num_frames), 1.0)
+		elif v.env_stage == 2:
+			end_env = eff_sustain + (v.env_val - eff_sustain) * exp(-block_dt / maxf(eff_decay, 0.03))
+		elif v.env_stage == 3:
+			end_env = v.env_val * exp(-block_dt / maxf(eff_release, 0.04))
+		var env_sweep := end_env * _sm_filter_env * 0.48
 		var cut := clampf(v.current_cutoff + flt_off + env_sweep + harp_flt_env + lfo_cut_mod, 0.02, 0.98)
 		var fc := clampf(48.0 * pow(2.0, cut * 7.65), 48.0, SAMPLE_RATE * 0.41)
 		var g_raw := tan(PI * fc * inv_sr)
@@ -2959,7 +3727,6 @@ func _fill_audio_buffer(num_frames: int) -> void:
 		var spread_k := 0.48 * cut
 		var c_harm2 := 0.12 * v_cut
 		var c_harm3 := 0.03 * v_cut
-		var bypass_arp := v.is_harp_pluck or v.is_theremin
 		var v_stem := 0
 		if v.held_by_drone or v.stem_role == 2 or (play_chord_stack and not bypass_arp):
 			v_stem = 2
@@ -2967,6 +3734,8 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			v_stem = 1
 		var v_amp_arr := _blk_wf if bypass_arp else _blk_arp_amp
 		var v_pitch_arr := _blk_bend if bypass_arp else _blk_pitch
+		var arp_solo_tgt := 1.0 if (not _arp_pool_active or bypass_arp or is_pool_leader) else 0.0
+		var arp_solo_g := v.arp_solo_gain
 		var hp_env := v.harp_pluck_env
 		var hp_dec := v.harp_pluck_decay_c
 		var hp_snap := v.harp_snap_amt
@@ -2979,6 +3748,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 		var last_vl := v.last_out_l
 		var last_vr := v.last_out_r
 
+		var pm_t_cur := pm_t_start
 		for i in range(num_frames):
 			if env_stage == 1:
 				env_val += atk_step
@@ -2986,7 +3756,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 					env_val = 1.0
 					env_stage = 2
 			elif env_stage == 2:
-				env_val += (env_sustain - env_val) * dec_coeff
+				env_val += (eff_sustain - env_val) * dec_coeff
 			elif env_stage == 3:
 				env_val += (0.0 - env_val) * busy_rel_coeff
 				if env_val < 0.0005:
@@ -2998,7 +3768,8 @@ func _fill_audio_buffer(num_frames: int) -> void:
 						break
 
 			sm_amp += (t_amp - sm_amp) * v_amp_c
-			var cur_amp := env_val * sm_amp * v_amp_arr[i]
+			arp_solo_g += (arp_solo_tgt - arp_solo_g) * 0.018
+			var cur_amp := env_val * sm_amp * v_amp_arr[i] * arp_solo_g
 			var f := clampf(f_cur * v_pitch_arr[i] * harp_pitch_mult, 28.0, 8200.0)
 			f_cur += f_step
 			var dt_osc := f * inv_sr
@@ -3010,6 +3781,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 			var mod_sin := 0.0
 			var fm_idx := 0.0
 			var fm_phase_off := 0.0
+			var mp_advanced := false
 
 			if wf == 0:  # WARM ANALOG SINE (4096-pt LUT)
 				var pi_lut := int(p * 4096.0)
@@ -3046,10 +3818,58 @@ func _fill_audio_buffer(num_frames: int) -> void:
 				mp += dt_osc + dt_osc
 				if mp >= 1.0:
 					mp -= 1.0
+				mp_advanced = true
 				mod_sin = sin_lut[int(mp * 4096.0) & 4095]
 				fm_idx = (1.0 + v_cut * 2.1 + fm_lfo) * clampf(1.0 - dt_osc * 3.2, 0.14, 1.0)
 				fm_phase_off = fm_idx * mod_sin * 0.15915494  # / TAU
 				core_s = sin_lut[int((p + fm_phase_off + 8.0) * 4096.0) & 4095] * 0.78 + sin_lut[int(p * 2048.0) & 4095] * 0.24
+
+			if use_wf_morph:
+				var wb := clampf(pm_t_cur, 0.0, 1.0)
+				pm_t_cur += pm_t_step
+				if wb > 0.002:
+					var core_b := 0.0
+					if wf_b == 0:
+						var pi_lut_b := int(p * 4096.0)
+						core_b = (sin_lut[pi_lut_b & 4095] + sin_lut[(pi_lut_b + pi_lut_b) & 4095] * c_harm2 + sin_lut[(pi_lut_b * 3) & 4095] * c_harm3) * 0.92
+					elif wf_b == 2:
+						core_b = 2.0 * p - 1.0
+						if p < dt_osc:
+							var xb := p / dt_osc
+							core_b -= (xb + xb - xb * xb - 1.0)
+						elif p > 1.0 - dt_osc:
+							var xb := (p - 1.0) / dt_osc
+							core_b -= (xb * xb + xb + xb + 1.0)
+					elif wf_b == 3:
+						core_b = 1.0 if p < pw else -1.0
+						if p < dt_osc:
+							var xb := p / dt_osc
+							core_b += (xb + xb - xb * xb - 1.0)
+						elif p > 1.0 - dt_osc:
+							var xb := (p - 1.0) / dt_osc
+							core_b += (xb * xb + xb + xb + 1.0)
+						var spb := p - pw
+						if spb < 0.0:
+							spb += 1.0
+						if spb < dt_osc:
+							var xb := spb / dt_osc
+							core_b -= (xb + xb - xb * xb - 1.0)
+						elif spb > 1.0 - dt_osc:
+							var xb := (spb - 1.0) / dt_osc
+							core_b -= (xb * xb + xb + xb + 1.0)
+						core_b = (core_b - pw_dc) * 0.88
+					elif wf_b == 1:
+						core_b = (1.0 - 4.0 * absf(p - 0.5)) * 0.82 + sin_lut[int(p * 4096.0) & 4095] * 0.18
+					else:
+						if not mp_advanced:
+							mp += dt_osc + dt_osc
+							if mp >= 1.0:
+								mp -= 1.0
+							mod_sin = sin_lut[int(mp * 4096.0) & 4095]
+							fm_idx = (1.0 + v_cut * 2.1 + fm_lfo) * clampf(1.0 - dt_osc * 3.2, 0.14, 1.0)
+							fm_phase_off = fm_idx * mod_sin * 0.15915494
+						core_b = sin_lut[int((p + fm_phase_off + 8.0) * 4096.0) & 4095] * 0.78 + sin_lut[int(p * 2048.0) & 4095] * 0.24
+					core_s = core_s * (1.0 - wb) + core_b * wb
 
 			var sample := core_s
 			var stereo_spread_diff := 0.0
@@ -3067,8 +3887,10 @@ func _fill_audio_buffer(num_frames: int) -> void:
 				var dl_s := 0.0
 				var dr_s := 0.0
 				if wf == 0:
-					dl_s = sin_lut[int(pl * 4096.0) & 4095]
-					dr_s = sin_lut[int(pr * 4096.0) & 4095]
+					var pil := int(pl * 4096.0)
+					var pir := int(pr * 4096.0)
+					dl_s = (sin_lut[pil & 4095] + sin_lut[(pil + pil) & 4095] * (c_harm2 * 0.65)) * 0.94
+					dr_s = (sin_lut[pir & 4095] + sin_lut[(pir + pir) & 4095] * (c_harm2 * 0.65)) * 0.94
 				elif wf == 2:
 					dl_s = 2.0 * pl - 1.0
 					if pl < dt_l:
@@ -3163,6 +3985,16 @@ func _fill_audio_buffer(num_frames: int) -> void:
 						elif p2 > 1.0 - dt2:
 							var x := (p2 - 1.0) / dt2
 							s2 += (x * x + x + x + 1.0)
+						var sp2 := p2 - 0.5
+						if sp2 < 0.0:
+							sp2 += 1.0
+						if sp2 < dt2:
+							var x := sp2 / dt2
+							s2 -= (x + x - x * x - 1.0)
+						elif sp2 > 1.0 - dt2:
+							var x := (sp2 - 1.0) / dt2
+							s2 -= (x * x + x + x + 1.0)
+						s2 *= 0.88
 					elif wf == 1:
 						s2 = 1.0 - 4.0 * absf(p2 - 0.5)
 					else:
@@ -3191,6 +4023,16 @@ func _fill_audio_buffer(num_frames: int) -> void:
 						elif p3 > 1.0 - dt3:
 							var x := (p3 - 1.0) / dt3
 							s3 += (x * x + x + x + 1.0)
+						var sp3 := p3 - 0.5
+						if sp3 < 0.0:
+							sp3 += 1.0
+						if sp3 < dt3:
+							var x := sp3 / dt3
+							s3 -= (x + x - x * x - 1.0)
+						elif sp3 > 1.0 - dt3:
+							var x := (sp3 - 1.0) / dt3
+							s3 -= (x * x + x + x + 1.0)
+						s3 *= 0.88
 					elif wf == 1:
 						s3 = 1.0 - 4.0 * absf(p3 - 0.5)
 					else:
@@ -3359,6 +4201,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 		v.steal_env = st_env
 		v.last_out_l = last_vl
 		v.last_out_r = last_vr
+		v.arp_solo_gain = arp_solo_g
 
 	# --- Master Bus Pass: Bitcrush -> Drive -> Tempo-Synced Stereo/Ping-Pong Damped Delay -> Vinyl Warmth/Crackle -> 3D Spatial -> Sidechain -> DC Block -> 4ms Lookahead Soft Limiter ---
 	var use_crush := _sm_bitcrush > 0.004 or prev_bitcrush > 0.004
@@ -3441,6 +4284,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	var sp_sh_l := _sp_shadow_l
 	var sp_sh_r := _sp_shadow_r
 	var sp_ap_s := _sp_allpass_s
+	var sp_side_lp := _sp_side_lp
 	var sp_w_cur := prev_sp_w
 	var sp_w_step := (_sm_stereo_width - prev_sp_w) * inv_n
 	var sp_x_cur := prev_sp_x
@@ -3742,6 +4586,9 @@ func _fill_audio_buffer(num_frames: int) -> void:
 				var ap_out := -0.58 * mid + sp_ap_s
 				sp_ap_s = mid + 0.58 * ap_out
 				side += ap_out * (sp_w_cur - 1.0) * 0.16
+				# Mono-anchor sub-bass (<110Hz) out of widened Side channel for tight, phase-coherent low end
+				sp_side_lp += 0.028 * (side - sp_side_lp)
+				side -= sp_side_lp * clampf((sp_w_cur - 1.0) * 0.85, 0.0, 0.78)
 			var w_side := side * sp_w_cur
 			var sl := (mid + w_side) * sp_wn_cur
 			var sr := (mid - w_side) * sp_wn_cur
@@ -3923,6 +4770,7 @@ func _fill_audio_buffer(num_frames: int) -> void:
 	_sp_shadow_l = sp_sh_l
 	_sp_shadow_r = sp_sh_r
 	_sp_allpass_s = sp_ap_s
+	_sp_side_lp = sp_side_lp
 	_er_write_idx = er_idx
 	_er_lp_l = er_lp_l
 	_er_lp_r = er_lp_r

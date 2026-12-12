@@ -19,7 +19,11 @@ var air_theremin: AirThereminTracker
 var beat_engine: BeatEngine
 var loop_recorder: LoopRecorder
 var step_sequencer: StepSequencer
+var chord_memory: ChordMemoryEngine
 var accent_color: Color = Color(0.10, 0.92, 1.0)
+var palette_secondary: Color = Color(0.24, 0.52, 1.0)
+var palette_tertiary: Color = Color(0.95, 0.22, 0.88)
+var custom_palette_active: bool = false
 var hover_play_enabled: bool = false
 var harp_mode: bool = false
 var theremin_mode: bool = false
@@ -48,18 +52,33 @@ var _air_was_tracking: bool = false
 var _harp_beams: Array[Dictionary] = []
 var _harp_scale_cache: int = -1
 var _harp_octave_cache: int = -99
+var _harp_root_cache: int = -1
 var _harp_pointers: Dictionary = {}        # pointer_id -> Vector2 (previous local pos)
 var _harp_pointer_times: Dictionary = {}   # pointer_id -> float (previous timestamp)
 var _harp_held_beams: Dictionary = {}      # pointer_id -> int (beam_idx currently held)
 var _beam_pts := PackedVector2Array()
 var _beam_ghost_pts := PackedVector2Array()
 
-# Pre-allocated drawing caches (zero per-frame allocations)
+# Pre-allocated drawing caches & CRT phosphor persistence ring buffer (zero per-frame allocations)
+const PLAYFIELD_SCOPE_POINTS := 128
+const PLAYFIELD_TRAIL_FRAMES := 8
+const PLAYFIELD_TRAIL_INTERVAL := 0.017
+var _scope_linear := PackedFloat32Array()
+var _scope_cur_norm := PackedFloat32Array()
 var _scope_pts := PackedVector2Array()
+var _scope_work_pts := PackedVector2Array()
+var _scope_trail_ring := PackedFloat32Array()
+var _scope_trail_energy := PackedFloat32Array()
+var _scope_trail_write: int = 0
+var _scope_trail_filled: int = 0
+var _scope_trail_accum: float = 0.0
+var _scope_afterglow: float = 0.0
+var _scope_smooth_gain: float = 1.0
 var _theremin_wave_pts := PackedVector2Array()
 var _guides_cache: Array[Dictionary] = []
 var _guides_scale_cache: int = -1
 var _guides_octave_cache: int = -99
+var _guides_root_cache: int = -1
 
 # Pre-allocated SoA neon particle pool (zero per-frame Dictionary allocations), drag trails & shockwave rings
 const MAX_PARTICLES := 160
@@ -78,11 +97,27 @@ var _particle_spawn_accum: float = 0.0
 var _font_label: Font
 
 
+func set_palette(primary: Color, secondary: Color, tertiary: Color, is_custom: bool) -> void:
+	accent_color = primary
+	palette_secondary = secondary
+	palette_tertiary = tertiary
+	custom_palette_active = is_custom
+
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_beam_pts.resize(HARP_SEGMENTS + 1)
 	_beam_ghost_pts.resize(HARP_SEGMENTS + 1)
-	_scope_pts.resize(SynthEngine.SCOPE_SIZE)
+	_scope_linear.resize(SynthEngine.SCOPE_SIZE)
+	_scope_linear.fill(0.0)
+	_scope_cur_norm.resize(PLAYFIELD_SCOPE_POINTS)
+	_scope_cur_norm.fill(0.0)
+	_scope_pts.resize(PLAYFIELD_SCOPE_POINTS)
+	_scope_work_pts.resize(PLAYFIELD_SCOPE_POINTS)
+	_scope_trail_ring.resize(PLAYFIELD_TRAIL_FRAMES * PLAYFIELD_SCOPE_POINTS)
+	_scope_trail_ring.fill(0.0)
+	_scope_trail_energy.resize(PLAYFIELD_TRAIL_FRAMES)
+	_scope_trail_energy.fill(0.0)
 	_theremin_wave_pts.resize(33)
 	_p_pos.resize(MAX_PARTICLES)
 	_p_vel.resize(MAX_PARTICLES)
@@ -152,11 +187,12 @@ func set_theremin_mode(enabled: bool) -> void:
 func _sync_harp_beams(force: bool = false) -> void:
 	if synth_engine == null:
 		return
-	if not force and _harp_scale_cache == synth_engine.scale_mode and _harp_octave_cache == synth_engine.octave and not _harp_beams.is_empty():
+	if not force and _harp_scale_cache == synth_engine.scale_mode and _harp_octave_cache == synth_engine.octave and _harp_root_cache == synth_engine.root_semitone and not _harp_beams.is_empty():
 		return
 	_harp_scale_cache = synth_engine.scale_mode
 	_harp_octave_cache = synth_engine.octave
-	var defs := SynthPresets.get_harp_beams(synth_engine.scale_mode, synth_engine.octave)
+	_harp_root_cache = synth_engine.root_semitone
+	var defs := SynthPresets.get_harp_beams(synth_engine.scale_mode, synth_engine.octave, synth_engine.root_semitone)
 	var old_count := _harp_beams.size()
 	var next_beams: Array[Dictionary] = []
 	for i in range(defs.size()):
@@ -681,7 +717,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					if loop_recorder != null:
 						loop_recorder.record_voice_event(vid, true, nx, ny)
 					if step_sequencer != null and step_sequencer.recording:
-						var k_midi := SynthPresets.norm_x_to_midi(nx, synth_engine.scale_mode, synth_engine.octave)
+						var k_midi := SynthPresets.norm_x_to_midi(nx, synth_engine.scale_mode, synth_engine.octave, synth_engine.root_semitone)
 						step_sequencer.capture_synth_note(k_midi, 0.86)
 					var col := synth_engine.get_voice_color(vid)
 					var pos := Vector2(_theremin_norm_x_to_px(nx) if theremin_mode else _norm_x_to_px(nx), ny * size.y)
@@ -700,6 +736,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _release_voice_tracking(voice_id: String) -> void:
 	_voice_last_pos.erase(voice_id)
 	_voice_last_note.erase(voice_id)
+	if chord_memory != null:
+		chord_memory.handle_single_note_off(voice_id)
 
 
 func _norm_x_to_px(nx: float) -> float:
@@ -769,18 +807,25 @@ func _trigger_at(voice_id: String, local_pos: Vector2, is_drag: bool) -> void:
 	var ny := clampf(local_pos.y / h, 0.0, 1.0)
 	var clamped_pos := Vector2(clampf(local_pos.x, 0.0, size.x), clampf(local_pos.y, 0.0, h))
 
-	synth_engine.trigger_or_update_voice(voice_id, nx, ny)
-	if loop_recorder != null:
-		loop_recorder.record_voice_event(voice_id, true, nx, ny)
-	var col := synth_engine.get_voice_color(voice_id)
-
-	var midi := SynthPresets.norm_x_to_midi(nx, synth_engine.scale_mode, synth_engine.octave)
+	var midi := SynthPresets.norm_x_to_midi(nx, synth_engine.scale_mode, synth_engine.octave, synth_engine.root_semitone)
 	var note_key := int(round(midi))
 	var had_prev_note := _voice_last_note.has(voice_id)
 	var prev_note := int(_voice_last_note.get(voice_id, -999))
 	_voice_last_note[voice_id] = note_key
-
 	var expr := clampf(1.0 - ny, 0.08, 1.0)
+
+	var cm_active := false
+	if chord_memory != null and not theremin_mode and not harp_mode:
+		if not had_prev_note or note_key != prev_note:
+			cm_active = chord_memory.handle_single_note_on(voice_id, midi, clampf(0.42 + expr * 0.58, 0.35, 1.0))
+		elif chord_memory.enabled:
+			cm_active = true
+
+	if not cm_active:
+		synth_engine.trigger_or_update_voice(voice_id, nx, ny)
+		if loop_recorder != null:
+			loop_recorder.record_voice_event(voice_id, true, nx, ny)
+	var col := synth_engine.get_voice_color(voice_id)
 	if is_drag and _voice_last_pos.has(voice_id):
 		var prev_pos: Vector2 = _voice_last_pos[voice_id]
 		var seg := clamped_pos - prev_pos
@@ -1020,6 +1065,12 @@ func _process(delta: float) -> void:
 						_spawn_ambient_spark(pos, v["color"] as Color)
 
 	if visible:
+		if not hide_playfield_scope:
+			_scope_trail_accum = minf(_scope_trail_accum + dt, PLAYFIELD_TRAIL_INTERVAL * 2.0)
+			_scope_afterglow = maxf(_scope_afterglow * exp(-dt * 4.5), 0.0)
+		else:
+			_scope_trail_filled = 0
+			_scope_trail_accum = 0.0
 		queue_redraw()
 
 
@@ -1067,10 +1118,11 @@ func _draw() -> void:
 		_draw_laser_harp(w, h, energy, kick_e)
 	else:
 		if synth_engine != null:
-			if _guides_scale_cache != synth_engine.scale_mode or _guides_octave_cache != synth_engine.octave or _guides_cache.is_empty():
+			if _guides_scale_cache != synth_engine.scale_mode or _guides_octave_cache != synth_engine.octave or _guides_root_cache != synth_engine.root_semitone or _guides_cache.is_empty():
 				_guides_scale_cache = synth_engine.scale_mode
 				_guides_octave_cache = synth_engine.octave
-				_guides_cache = SynthPresets.get_guide_positions(synth_engine.scale_mode, synth_engine.octave)
+				_guides_root_cache = synth_engine.root_semitone
+				_guides_cache = SynthPresets.get_guide_positions(synth_engine.scale_mode, synth_engine.octave, synth_engine.root_semitone)
 			for g in _guides_cache:
 				var gx := _norm_x_to_px(float(g["norm_x"]))
 				var is_root := bool(g["is_root"])
@@ -1522,36 +1574,109 @@ func _draw_laser_harp(w: float, h: float, energy: float, kick_e: float) -> void:
 func _draw_oscilloscope(w: float, h: float, energy: float, opacity: float = 1.0) -> void:
 	if synth_engine == null:
 		return
-	var samples := synth_engine.scope_samples
-	var n := samples.size()
-	if n < 4:
+	var n_ring := SynthEngine.SCOPE_SIZE
+	if synth_engine.scope_samples.size() != n_ring:
 		return
 
+	var primary_col := accent_color
+	var sec_col := palette_secondary if custom_palette_active else primary_col.lerp(Color(0.24, 0.52, 1.0), 0.55)
+	var ter_col := palette_tertiary if custom_palette_active else Color(0.95, 0.22, 0.88)
+
+	# 1. Unwrap SynthEngine circular scope_samples in chronological order
+	var w_idx := synth_engine.get_scope_write_idx()
+	var src := synth_engine.scope_samples
+	var max_abs := 0.0
+	for i in range(n_ring):
+		var s := src[(w_idx + i) & (n_ring - 1)]
+		_scope_linear[i] = s
+		var a := absf(s)
+		if a > max_abs:
+			max_abs = a
+
+	# 2. Rising Zero-Crossing Trigger Stabilization (smooth lock during pitch bends & vibrato)
+	var trigger_idx := 0
+	var search_limit := n_ring - PLAYFIELD_SCOPE_POINTS - 2
+	if max_abs > 0.012:
+		var thresh := max_abs * 0.08
+		for i in range(1, search_limit):
+			if _scope_linear[i - 1] <= 0.0 and _scope_linear[i] > thresh:
+				trigger_idx = i
+				break
+
+	var target_gain := clampf(0.74 / maxf(max_abs, 0.20), 1.0, 2.2) if max_abs > 0.015 else 1.0
+	_scope_smooth_gain = lerpf(_scope_smooth_gain, target_gain, 0.16)
+
 	var mid_y := h * 0.5
-	var amp_px := h * 0.32
-	if _scope_pts.size() != n:
-		_scope_pts.resize(n)
+	var amp_px := h * 0.30
+	var inv_span := 1.0 / float(PLAYFIELD_SCOPE_POINTS - 1)
+	var is_idle := max_abs < 0.008
+	var energy_boost := clampf(max_abs * 1.35 + energy * 0.55, 0.0, 1.0)
+	_scope_afterglow = maxf(_scope_afterglow, energy_boost)
+	var glow_energy := maxf(energy_boost, _scope_afterglow * 0.85)
 
-	var idle_amp := 4.5 if energy < 0.015 else 0.0
-	var inv_n := 1.0 / float(n - 1)
-	for i in range(n):
-		var t := float(i) * inv_n
-		var x := t * w
-		var s := samples[i]
-		if idle_amp > 0.0:
-			s += sin(t * TAU * 3.0 + _time * 2.4) * (idle_amp / amp_px)
-		var y := mid_y - clampf(s, -1.0, 1.0) * amp_px
-		_scope_pts[i] = Vector2(x, y)
+	# 3. Build current normalized waveform & screen polyline
+	for i in range(PLAYFIELD_SCOPE_POINTS):
+		var t := float(i) * inv_span
+		var sample_v := 0.0
+		if is_idle:
+			var env_edge := sin(t * PI)
+			sample_v = sin(_time * 2.4 + t * TAU * 3.0) * 0.036 * env_edge
+		else:
+			sample_v = clampf(_scope_linear[trigger_idx + i] * _scope_smooth_gain, -1.08, 1.08)
+		_scope_cur_norm[i] = sample_v
+		_scope_pts[i] = Vector2(t * w, mid_y - sample_v * amp_px)
 
-	var outer_col := Color(accent_color.r, accent_color.g, accent_color.b, (0.16 + energy * 0.28) * opacity)
-	draw_polyline(_scope_pts, outer_col, 11.0, true)
+	# 4. Draw multi-frame CRT phosphor persistence trails (oldest -> newest, resize-safe projection)
+	if _scope_trail_filled > 0:
+		var count := _scope_trail_filled
+		var oldest_slot := posmod(_scope_trail_write - count, PLAYFIELD_TRAIL_FRAMES)
+		for step in range(count):
+			var slot := (oldest_slot + step) % PLAYFIELD_TRAIL_FRAMES
+			var base_off := slot * PLAYFIELD_SCOPE_POINTS
+			var age_norm := float(step + 1) / float(count)
+			var decay := pow(age_norm, 1.90)
+			var slot_e := maxf(_scope_trail_energy[slot], glow_energy * 0.35)
+			var alpha_scale := (0.045 + slot_e * 0.25) * decay * opacity
+			if alpha_scale < 0.006:
+				continue
 
-	var mid_col := accent_color.lerp(Color(1.0, 0.20, 0.85), 0.35)
-	mid_col.a = (0.48 + energy * 0.35) * opacity
-	draw_polyline(_scope_pts, mid_col, 4.5, true)
+			for i in range(PLAYFIELD_SCOPE_POINTS):
+				var t := float(i) * inv_span
+				_scope_work_pts[i] = Vector2(t * w, mid_y - _scope_trail_ring[base_off + i] * amp_px)
 
-	var core_col := Color(0.88, 0.98, 1.0, 0.88 * opacity)
+			var trail_col := sec_col.lerp(ter_col, clampf(age_norm * 1.15, 0.0, 1.0))
+			if age_norm > 0.62:
+				trail_col = trail_col.lerp(primary_col, (age_norm - 0.62) / 0.38 * 0.55)
+
+			# Soft phosphor bloom on the freshest 2 persistence ghosts
+			if step >= count - 2:
+				draw_polyline(_scope_work_pts, Color(trail_col.r, trail_col.g, trail_col.b, alpha_scale * 0.42), lerpf(7.5, 11.5, age_norm), true)
+			draw_polyline(_scope_work_pts, Color(trail_col.r, trail_col.g, trail_col.b, alpha_scale), lerpf(1.6, 3.4, age_norm), true)
+
+	# 5. Primary Multi-Pass CRT Neon Beam (soft afterglow + neon body + tinted hot core)
+	var outer_col := primary_col.lerp(ter_col, 0.25)
+	outer_col.a = (0.12 + glow_energy * 0.26) * opacity
+	draw_polyline(_scope_pts, outer_col, 13.5, true)
+
+	var mid_col := primary_col.lerp(ter_col, 0.32)
+	mid_col.a = (0.44 + glow_energy * 0.40) * opacity
+	draw_polyline(_scope_pts, mid_col, 4.4, true)
+
+	var core_col := primary_col.lerp(Color(1.0, 1.0, 1.0), 0.78)
+	core_col.a = (0.72 + glow_energy * 0.24) * opacity
 	draw_polyline(_scope_pts, core_col, 1.8, true)
+
+	# 6. Capture normalized waveform snapshot into phosphor ring buffer at ~60Hz
+	if _scope_trail_filled == 0 or _scope_trail_accum >= PLAYFIELD_TRAIL_INTERVAL:
+		if _scope_trail_accum >= PLAYFIELD_TRAIL_INTERVAL:
+			_scope_trail_accum -= PLAYFIELD_TRAIL_INTERVAL
+		var dst_off := _scope_trail_write * PLAYFIELD_SCOPE_POINTS
+		for i in range(PLAYFIELD_SCOPE_POINTS):
+			_scope_trail_ring[dst_off + i] = _scope_cur_norm[i]
+		_scope_trail_energy[_scope_trail_write] = glow_energy
+		_scope_trail_write = (_scope_trail_write + 1) % PLAYFIELD_TRAIL_FRAMES
+		if _scope_trail_filled < PLAYFIELD_TRAIL_FRAMES:
+			_scope_trail_filled += 1
 
 
 func _draw_voice_orb(v: Dictionary, w: float, h: float) -> void:

@@ -382,12 +382,13 @@ func capture_current_to_pad(idx: int) -> String:
 			root_n = posmod(midi, 12)
 		var q_idx := 4  # Min7 default
 		if synth_engine != null:
-			if synth_engine.scale_mode == SynthPresets.ScaleMode.MAJOR:
+			var is_maj := SynthPresets.is_major_third_scale(synth_engine.scale_mode)
+			if is_maj:
 				q_idx = 3  # Maj7
 			elif synth_engine.chord_mode == SynthPresets.ChordMode.TRIAD:
-				q_idx = 0 if synth_engine.scale_mode == SynthPresets.ScaleMode.MAJOR else 1
+				q_idx = 0 if is_maj else 1
 			elif synth_engine.chord_mode == SynthPresets.ChordMode.SEVENTH:
-				q_idx = 3 if synth_engine.scale_mode == SynthPresets.ScaleMode.MAJOR else 4
+				q_idx = 3 if is_maj else 4
 		p["chord_mode"] = ChordPlayMode.SINGLE
 		p["root"] = root_n
 		p["quality"] = q_idx
@@ -606,7 +607,7 @@ func _retrigger_chord_pad_notes(idx: int) -> void:
 		var chords: Array = PROG_PRESETS[pi].get("chords", [])
 		if not chords.is_empty():
 			var c_dict: Dictionary = chords[posmod(_pad_prog_step[idx], chords.size())]
-			root_midi = base_midi + float(c_dict.get("root", 0.0))
+			root_midi = base_midi + float(posmod(synth_engine.root_semitone, 12)) + float(c_dict.get("root", 0.0))
 			semis = c_dict.get("semis", [0.0, 3.0, 7.0])
 			c_label = str(c_dict.get("label", c_label))
 	else:
@@ -842,4 +843,28 @@ func deserialize_state(d: Dictionary) -> void:
 				p["label"] = str(sp.get("label", compute_auto_label(p)))
 				if sp.get("custom_loop") is Dictionary:
 					p["custom_loop"] = sp["custom_loop"]
+	state_changed.emit()
+
+
+func sync_from_chord_memory(cm: ChordMemoryEngine) -> void:
+	if cm == null or cm.slots.is_empty():
+		return
+	var key_off := posmod(synth_engine.root_semitone, 12) if (cm.key_follow and synth_engine != null) else 0
+	for i in range(mini(8, cm.slots.size())):
+		var s: Dictionary = cm.slots[i]
+		var eff_root := posmod(int(s.get("root", 0)) + key_off, 12)
+		var lbl := cm.get_slot_display_label(i)
+		var ivs: Array = s.get("intervals", [0.0, 4.0, 7.0])
+		var q_idx := 4
+		if ivs.size() >= 3:
+			var third := int(round(float(ivs[1])))
+			if third == 4:
+				q_idx = 3 if ivs.size() >= 4 else 0
+			elif third == 3:
+				q_idx = 8 if ivs.size() >= 5 else (4 if ivs.size() >= 4 else 1)
+			elif third == 5:
+				q_idx = 5
+		pads[i] = _make_chord_pad(lbl, eff_root, q_idx, int(s.get("octave", 0)), ChordPlayMode.SINGLE, 0, true, i % PAD_COLORS.size())
+		pads[i]["custom_label"] = true
+		pads[i]["label"] = lbl
 	state_changed.emit()
