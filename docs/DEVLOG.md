@@ -19,15 +19,15 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
 | Headless test suite | done, 89/89 | `tests/run_tests.gd` |
-| Chromium end-to-end verifier | done, 25/25 (incl. AIR CAM on a fake camera) | `tools/verify/verify_web.mjs` |
-| CI: test, build, verify, release, Space deploy | green on GitHub (`5467c93`) | `.github/workflows/build.yml` |
-| Web app live on a Hugging Face Space | **live**, 25/25 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
+| Chromium end-to-end verifier | done, 33/33 (AIR CAM on a fake camera, MIC, ASK AI end to end) | `tools/verify/verify_web.mjs` |
+| CI: test, build, verify, release, Space deploy | green on GitHub (`1f13110`, run 49030965715) | `.github/workflows/build.yml` |
+| Web app live on a Hugging Face Space | **live 1.2.1** (`1f13110`), 33/33 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
 | Signed APK hosted | **live** on the Space (`download/`) | [DEPLOYMENT.md](DEPLOYMENT.md) |
 | GitHub Release | **blocked**: cloud sessions cannot create Releases | owner or a tag run with secrets |
 | AIR CAM in the Android app | done (1.1.0); needs on-device check | `scripts/air_theremin_tracker.gd` |
 | Upstream v2 merged (MIC, MIDI in, chord memory, tuner, AI bridge) | done (1.2.0) | `46bfc97`, `406b0bc` |
 | MIC sync in the Android app | done (1.2.0); needs on-device check | `scripts/mic_audio_analyzer.gd` |
-| MIC tempo + key accuracy (comb tempo, fps guard, peak chroma) | done (1.2.1) | `scripts/mic_audio_analyzer.gd` |
+| MIC tempo + key accuracy (comb tempo, fps guard, key from note sets, sticky lock) | done, **live** (1.2.1) | `scripts/mic_audio_analyzer.gd` |
 | ASK AI: in-app prompt → open model → validated commands | done (1.2.0) | `scripts/ai_patch_client.gd`, `deploy/ai-proxy/` |
 | ASK AI service live with its own inference token | see 1.2.0 entry | https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
@@ -393,3 +393,27 @@ Checks:
   NEEDS 15+ FPS"; a held D note → no key, no tempo, synth untouched.
 - Not checked: a real room through a phone microphone.
 
+
+### 2026-12-12 22:05–22:25 UTC · 1.2.1 deployed (`1f13110`)
+
+- CI on GitHub green for `b20ffa0`, `0ac362e` and `1f13110`
+  (run 49030965715).
+- Signed in the HF sandbox at `1f13110` (keystore sent as a one-time
+  RSA-OAEP-wrapped ciphertext, shredded on both sides after use; sandbox
+  terminated): headless **89/89** on that machine, proxy pytest 31/31,
+  APK sha256 `5d935c85…ed994376c1`, release certificate SHA-256
+  `7f795abb…ad336d980`, versionCode 4 / 1.2.1, targetSdk 35, permissions
+  CAMERA, INTERNET, RECORD_AUDIO, arm64-v8a + armeabi-v7a.
+- Uploaded to `gen-rl-millz/Syntholiloquy` (Space commit `9c805cc8`).
+  Live `version.json` reads 1.2.1 / `1f13110`; the hosted APK's sha256
+  matches the build.
+- `verify_web.mjs --url https://gen-rl-millz-syntholiloquy.static.hf.space/`:
+  **33/33** (ASK AI end to end: 1 command applied, 3.3 s).
+- Live MIC check (Chromium, fake microphone, the live URL):
+  - A minor loop at 124 BPM, 19–23 fps: **124 BPM, A MIN** from 6 s,
+    steady to 36 s; the synth's BPM and KEY follow (124, A / MIN).
+  - Same loop at 11–12 fps: A MIN from 6 s; tempo held with "TEMPO NEEDS
+    15+ FPS".
+  - One held D note for 24 s: no key, no tempo, synth untouched.
+- AI service `/health`: configured, three-model chain. Its token still
+  expires 2026-12-13 03:09 UTC (see the 1.2.0 entry).
