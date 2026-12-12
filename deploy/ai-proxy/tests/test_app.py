@@ -71,6 +71,24 @@ def test_waveform_values(value, expected):
         assert "value:waveform" in dropped
 
 
+def test_nested_state_groups_are_flattened():
+    cmds, dropped = validate_commands([{"action": "setParams", "params": {
+        "filter": {"cutoff": 0.3, "mode": "lowpass", "res": 0.4}, "osc": {"waveform": "saw", "attack": 0.2},
+        "fx": {"reverb_mix": 0.5}, "bpm": 120}}])
+    assert cmds[0]["params"] == {"filter_cutoff": 0.3, "filter_mode": "LP", "filter_res": 0.4, "waveform": "SAW",
+                                 "attack": 0.2, "reverb_mix": 0.5, "bpm": 120.0}
+    assert dropped == []
+
+
+def test_provider_without_reasoning_effort_is_retried_without_it():
+    def handler(r, b):
+        return httpx.Response(400, json={"error": "unknown param"}) if "reasoning_effort" in b else reply(GOOD)
+    client, seen = make_client(handler)
+    r = client.post("/v1/patch", json={"prompt": "pad"})
+    assert r.status_code == 200 and r.json()["model"] == "m/a"
+    assert "reasoning_effort" in seen[0]["body"] and "reasoning_effort" not in seen[1]["body"]
+
+
 def test_scale_words_and_lfo_alias():
     cmds, _ = validate_commands([{"action": "setParams", "params": {
         "scale": "phrygian", "lfo1_waveform": "sample and hold", "key": "Eb", "reverb_preset": "cosmic"}}])
@@ -131,7 +149,7 @@ def test_patch_happy_path_and_payload():
     assert seen[0]["auth"] == "Bearer test-token"
     user_msg = seen[0]["body"]["messages"][1]["content"]
     assert '"bpm":118' in user_msg and "dark rolling bass" in user_msg
-    assert seen[0]["body"]["max_tokens"] == 700
+    assert seen[0]["body"]["max_tokens"] == 2000 and seen[0]["body"]["reasoning_effort"] == "low"
 
 
 def test_fallback_to_next_model_on_upstream_error():

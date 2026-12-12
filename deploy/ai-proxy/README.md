@@ -39,8 +39,8 @@ GET  /health     -> {"ok": true, "configured": true, "models": [...], ...}
 | Name | Kind | Default |
 |---|---|---|
 | `HF_TOKEN` | **secret**: a fine-grained token with "Make calls to Inference Providers" | (required) |
-| `AI_MODELS` | variable | `openai/gpt-oss-120b,Qwen/Qwen3.8-27B,meta-llama/Llama-3.3-70B-Instruct` |
-| `AI_MAX_TOKENS`, `AI_TIMEOUT_S` | variable | `700`, `30` |
+| `AI_MODELS` | variable | `openai/gpt-oss-120b,zai-org/GLM-5.3-Flash,meta-llama/Llama-3.3-70B-Instruct` |
+| `AI_MAX_TOKENS`, `AI_TIMEOUT_S`, `AI_REASONING_EFFORT` | variable | `2000`, `30`, `low` |
 | `AI_RATE_PER_MIN`, `AI_RATE_PER_DAY`, `AI_GLOBAL_PER_DAY` | variable | `8`, `150`, `3000` |
 | `AI_ALLOWED_ORIGINS`, `AI_TRUSTED_HOPS` | variable | (none), `1` |
 

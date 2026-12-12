@@ -6,7 +6,7 @@ Newest entries at the bottom. All times are UTC.
 | --- | --- |
 | Branch | `claude/funny-goldberg-wize6z` |
 | Session | `session_01Uqrwab8w4dockVnf6sfhsS` (Claude Code, cloud) |
-| App version | 1.1.0 (Android versionCode 2) |
+| App version | 1.2.0 (Android versionCode 3) |
 | Engine | Godot 4.5.2-stable, GL Compatibility renderer |
 
 ## Track
@@ -18,13 +18,17 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
-| Headless test suite | done, 42/42 | `tests/run_tests.gd` |
+| Headless test suite | done, 74/74 | `tests/run_tests.gd` |
 | Chromium end-to-end verifier | done, 25/25 (incl. AIR CAM on a fake camera) | `tools/verify/verify_web.mjs` |
 | CI: test, build, verify, release, Space deploy | green on GitHub (`5467c93`) | `.github/workflows/build.yml` |
 | Web app live on a Hugging Face Space | **live**, 25/25 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
 | Signed APK hosted | **live** on the Space (`download/`) | [DEPLOYMENT.md](DEPLOYMENT.md) |
 | GitHub Release | **blocked**: cloud sessions cannot create Releases | owner or a tag run with secrets |
 | AIR CAM in the Android app | done (1.1.0); needs on-device check | `scripts/air_theremin_tracker.gd` |
+| Upstream v2 merged (MIC, MIDI in, chord memory, tuner, AI bridge) | done (1.2.0) | `46bfc97`, `406b0bc` |
+| MIC sync in the Android app | done (1.2.0); needs on-device check | `scripts/mic_audio_analyzer.gd` |
+| ASK AI: in-app prompt → open model → validated commands | done (1.2.0) | `scripts/ai_patch_client.gd`, `deploy/ai-proxy/` |
+| ASK AI service live with its own inference token | see 1.2.0 entry | https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
 | CI signing and Space secrets | **needs the repo owner** | [DEPLOYMENT.md](DEPLOYMENT.md#signing) |
 
@@ -259,3 +263,41 @@ shredded after signing.
 
 The 1.0.0 → 1.1.0 update installs over 1.0.0 because both are signed with
 the same key and versionCode increased.
+
+## 2026-12-12 20:30 UTC · 1.2.0: upstream v2, MIC on Android, ASK AI
+
+Request: deploy the new upstream zip as Syntholiloquy (web + APK); then "give
+this the LLM, don't facade". Backend chosen by the owner: HF Inference.
+
+- **Upstream v2** imported unmodified on `vendor/upstream-v2` (`46bfc97`,
+  zip sha256 `4f8ed013…ca1ae`) and merged (`406b0bc`). All platform work
+  merged cleanly: branding, storage, telemetry, AIR CAM, audio health.
+- **MIC sync on Android.** Upstream only had a browser path
+  (`getUserMedia`). Added native capture: `AudioStreamMicrophone` on a
+  muted analysis bus, `RECORD_AUDIO` flow, release on pause. Godot's
+  analyser reads 0.5·A for a sine and the browser's 0.21·A, so native dB get
+  −7.535 dB to share the web thresholds; verified through the real audio
+  pipeline (0.935 vs 0.935). Input enabled for Android only.
+- **AI bridge.** `window.SyntholiloquyLLM` + alias `NeonWaveLLM`. Godot 4.5
+  discards JavaScriptBridge callback return values (engine bug), so results
+  are also left in `.lastResult`. No JS facade. postMessage replies go to the
+  sender's origin. Fixed upstream's `"UP_DOWN"` examples (the app resolves
+  them to UP).
+- **ASK AI (new).** Prompt box + idea chips in AI BRIDGE.
+  `AiPatchClient` posts {prompt, state} to Syntholiloquy AI
+  (`deploy/ai-proxy`, FastAPI on an HF Docker Space). The service builds its
+  prompt from `schema.json` (exported from the app, drift-checked by the
+  test suite), calls HF Inference Providers, and validates every command
+  (exact enum names, ranges, nested-group flattening, 12-command cap).
+  Rate limits per client and per day, origin allow-list, no request text in
+  logs or telemetry (`ai_request`). Android gains `INTERNET`.
+- **Model choice, measured live through the real proxy code**:
+  reasoning models spent the old 700-token cap on thinking
+  (`finish_reason: length`, no JSON). With `reasoning_effort: low` and a
+  2000-token cap: gpt-oss-120b 1.2 s, GLM-5.3-Flash 3.5 s, Llama-3.3-70B
+  1.1 s (weaker patches), Qwen3.8-27B 4.1 s. Chain: gpt-oss-120b →
+  GLM-5.3-Flash → Llama-3.3-70B.
+- Tests: headless 74/74 (adds a local fake HTTP service for the real
+  HTTPRequest path with the wake-up retry, the modal apply path and schema
+  drift); proxy pytest 31/31, now a CI job.
+

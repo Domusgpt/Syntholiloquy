@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Web app | Hugging Face static Space [`gen-rl-millz/Syntholiloquy`](https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy). Full-screen URL: <https://gen-rl-millz-syntholiloquy.static.hf.space> | `build/web` (Godot 4.5.2 web export, no-threads, PWA) plus `deploy/huggingface/README.md` as the Space card | tag workflow (`deploy-space` job, needs `HF_TOKEN`) or the manual steps below |
 | Android app (primary) | The same Space, under `download/`. Stable link: <https://huggingface.co/spaces/gen-rl-millz/Syntholiloquy/resolve/main/download/Syntholiloquy.apk> | `download/Syntholiloquy.apk` (release-signed), `download/Syntholiloquy.apk.sha256` | `deploy-space` job (uploads the APK only when it carries the release certificate) or the manual steps below |
+| ASK AI service | Hugging Face Docker Space [`gen-rl-millz/syntholiloquy-ai`](https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai). API: <https://gen-rl-millz-syntholiloquy-ai.hf.space/v1/patch> | `deploy/ai-proxy/` (FastAPI): request + state → open model on HF Inference Providers → validated bridge commands. Secret `HF_TOKEN` (fine-grained, "Make calls to Inference Providers"); usage is billed to that account's inference credits | `deploy-space` job (code only) or `hf upload gen-rl-millz/syntholiloquy-ai deploy/ai-proxy . --repo-type space`. The secret is set once in the Space settings |
 | Android app (secondary) | GitHub Releases of `Domusgpt/Syntholiloquy` | `Syntholiloquy.apk`, `.sha256`, `syntholiloquy-web-<version>.zip` | tag workflow (`release` job), once the keystore secrets exist |
 
 The web start screen links to the stable Space APK URL (`resolve/main/…`),
@@ -13,9 +14,17 @@ so uploading a new APK updates the download without a web redeploy. Claude
 Code cloud sessions cannot create GitHub Releases, which is why the Space is
 the primary APK host.
 
-There is no backend: the app is fully client-side. Patches persist in the
-browser (localStorage) or on the device (`user://`). Telemetry stays on the
-device unless a `TELEMETRY_ENDPOINT` is configured (see `docs/PRIVACY.md`).
+The app is client-side; its only backend is the optional ASK AI service,
+which holds no data. Patches persist in the browser (localStorage) or on the
+device (`user://`). Telemetry stays on the device unless a
+`TELEMETRY_ENDPOINT` is configured (see `docs/PRIVACY.md`).
+
+The app reads the AI endpoint from the project setting
+`syntholiloquy/ai/endpoint`. The service's prompt is built from
+`deploy/ai-proxy/schema.json`; after changing `LlmBridge.get_schema()` run
+`godot --headless --path . -s tools/ai/export_schema.gd` (the headless suite
+fails until you do). Models, limits and CORS are environment variables, see
+`deploy/ai-proxy/README.md`.
 
 ## Toolchain
 
@@ -78,6 +87,8 @@ cp deploy/huggingface/README.md build/web/README.md
 mkdir -p build/web/download
 cp build/android/Syntholiloquy.apk build/android/Syntholiloquy.apk.sha256 build/web/download/
 hf upload gen-rl-millz/Syntholiloquy build/web . --repo-type space
+hf upload gen-rl-millz/syntholiloquy-ai deploy/ai-proxy . --repo-type space \
+  --include Dockerfile --include README.md --include app.py --include schema.json --include requirements.txt
 ```
 
 `build/web/download/` sits outside the PWA's precache list, so the 55 MB APK
@@ -96,4 +107,5 @@ Then verify the live copy:
   their next load.
 - The page sets a CSP. It allows `unsafe-eval` because Godot's
   `JavaScriptBridge.eval` (used by the web gyro bridge) needs it;
-  `connect-src https:` allows an optional telemetry endpoint.
+  `connect-src https:` allows the ASK AI service and an optional telemetry
+  endpoint.

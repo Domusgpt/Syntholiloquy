@@ -10,7 +10,8 @@ the app itself (tools/ai/export_schema.gd) and kept in sync by the app's tests.
 Configuration (environment; HF_TOKEN must be a Space *secret*):
   HF_TOKEN             token allowed to call Inference Providers (required)
   AI_MODELS            comma list, tried in order on upstream failure
-  AI_MAX_TOKENS        completion cap (default 700)
+  AI_MAX_TOKENS        completion cap incl. reasoning tokens (default 2000)
+  AI_REASONING_EFFORT  reasoning effort sent to the models (default low; empty = omit)
   AI_TIMEOUT_S         total upstream budget per request (default 30)
   AI_RATE_PER_MIN      per-client requests per minute (default 8)
   AI_RATE_PER_DAY      per-client requests per UTC day (default 150)
@@ -48,7 +49,7 @@ SERVICE = "syntholiloquy-ai"
 VERSION = "1.0.0"
 ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
 
-DEFAULT_MODELS = "openai/gpt-oss-120b,Qwen/Qwen3.8-27B,meta-llama/Llama-3.3-70B-Instruct"
+DEFAULT_MODELS = "openai/gpt-oss-120b,zai-org/GLM-5.3-Flash,meta-llama/Llama-3.3-70B-Instruct"
 MAX_PROMPT_CHARS = 500
 MAX_STATE_BYTES = 16 * 1024
 MAX_BODY_BYTES = 24 * 1024
@@ -76,7 +77,10 @@ class Config:
             m.strip() for m in os.environ.get("AI_MODELS", DEFAULT_MODELS).split(",") if m.strip()
         ]
     )
-    max_tokens: int = field(default_factory=lambda: _env_int("AI_MAX_TOKENS", 700))
+    # Reasoning models spend completion tokens on thinking before the JSON, so
+    # the cap is generous and the effort low (measured: ~300 tokens, 1-4 s).
+    max_tokens: int = field(default_factory=lambda: _env_int("AI_MAX_TOKENS", 2000))
+    reasoning_effort: str = field(default_factory=lambda: os.environ.get("AI_REASONING_EFFORT", "low").strip())
     timeout_s: float = field(default_factory=lambda: float(_env_int("AI_TIMEOUT_S", 30)))
     rate_per_min: int = field(default_factory=lambda: _env_int("AI_RATE_PER_MIN", 8))
     rate_per_day: int = field(default_factory=lambda: _env_int("AI_RATE_PER_DAY", 150))
@@ -195,11 +199,29 @@ def _enum(v: Any, values: list[str], extra: list[str] | None = None) -> str | in
     return None
 
 
+def _flatten(raw: dict[str, Any]) -> dict[str, Any]:
+    """Models often mirror the nested state ({"filter": {"cutoff": .3}}):
+    lift group members to their flat parameter names (filter_cutoff)."""
+    flat: dict[str, Any] = {}
+    for k, v in raw.items():
+        key = str(k).strip().lower()
+        if isinstance(v, dict) and key not in PARAMS:
+            for k2, v2 in v.items():
+                sub = str(k2).strip().lower()
+                name = sub if sub in PARAMS else f"{key}_{sub}"
+                if key == "filter" and sub == "mode":
+                    name = "filter_mode"
+                flat[name] = v2
+        else:
+            flat[key] = v
+    return flat
+
+
 def validate_params(raw: Any, dropped: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not isinstance(raw, dict):
         return out
-    for k, v in raw.items():
+    for k, v in _flatten(raw).items():
         key = str(k).strip().lower()
         spec = PARAMS.get(key)
         if spec is None:
@@ -547,12 +569,20 @@ def create_app(config: Config | None = None, transport: httpx.AsyncBaseTransport
         }
 
     async def call_model(model: str, messages: list[dict[str, str]], budget: float) -> str:
+        body: dict[str, Any] = {"model": model, "messages": messages,
+                                "max_tokens": cfg.max_tokens, "temperature": 0.5}
+        if cfg.reasoning_effort:
+            body["reasoning_effort"] = cfg.reasoning_effort
         r = await app.state.http.post(
-            ROUTER_URL,
-            headers={"Authorization": f"Bearer {cfg.token}"},
-            json={"model": model, "messages": messages, "max_tokens": cfg.max_tokens, "temperature": 0.5},
+            ROUTER_URL, headers={"Authorization": f"Bearer {cfg.token}"}, json=body,
             timeout=httpx.Timeout(max(budget, 3.0), connect=10),
         )
+        if r.status_code in (400, 422) and "reasoning_effort" in body:
+            body.pop("reasoning_effort")  # a provider that does not take the parameter
+            r = await app.state.http.post(
+                ROUTER_URL, headers={"Authorization": f"Bearer {cfg.token}"}, json=body,
+                timeout=httpx.Timeout(max(budget, 3.0), connect=10),
+            )
         if r.status_code != 200:
             raise UpstreamError(r.status_code, r.text[:200])
         data = r.json()

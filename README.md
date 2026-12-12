@@ -5,7 +5,7 @@
 <h1 align="center">Syntholiloquy</h1>
 
 <p align="center">
-  A gesture-driven neon synthesizer workstation: an expressive synth surface, drum machine, step sequencer and launch pads, with live MIDI recording and WAV stem export.
+  A gesture-driven neon synthesizer workstation: an expressive synth surface, drum machine, step sequencer and launch pads, with ASK AI patch design, MIC sync, MIDI input, live MIDI recording and WAV stem export.
 </p>
 
 <p align="center">
@@ -39,6 +39,15 @@
 - **Motion**: tilt control on phones (gyro). AIR CAM (in THEREMIN mode) tracks
   your hand with the front camera, on the web and in the Android app: X sets
   pitch and Y sets volume.
+- **ASK AI**: in AI BRIDGE, describe a sound in plain words and the synth
+  patches itself. Requests go to Syntholiloquy AI (`deploy/ai-proxy/`, a
+  Hugging Face Space), which asks an open model through HF Inference
+  Providers and validates every command against the app's own schema. The
+  bridge is also scriptable: `window.SyntholiloquyLLM` (alias
+  `window.NeonWaveLLM`) and `postMessage` on the web.
+- **Listening and MIDI**: MIC sync follows the key and chords you play (web
+  and Android), chord memory (8 slots, voice leading, quantized triggering),
+  Web MIDI / native MIDI input, chromatic tuner.
 
 Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Launch ·
 `1`–`6` drums on Beat · `1–4 / Q–R / A–F / Z–V` the 16 launch pads ·
@@ -52,15 +61,17 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 | Requirements | WebGL 2 browser (Chrome, Edge, Firefox, Safari 16.4+) | Android 7.0+ (API 24), arm64 or armv7 |
 | Saves patches | browser localStorage | app storage |
 | Exports | browser downloads | `Download/Syntholiloquy/…` |
-| Permissions | camera, asked only when AIR CAM is turned on | camera, asked only when AIR CAM is turned on |
+| Permissions | camera / microphone, asked only when AIR CAM / MIC is turned on | camera / microphone the same way; internet (ASK AI) |
 
 ## Build, test, deploy
 
 ```bash
-godot --headless --path . -s res://tests/run_tests.gd   # 42 headless checks
+godot --headless --path . -s res://tests/run_tests.gd   # 74 headless checks
 ./tools/build_web.sh                                    # -> build/web
-node tools/verify/verify_web.mjs                        # 25 Chromium E2E checks (audio metered, fake camera)
+node tools/verify/verify_web.mjs                        # Chromium E2E (audio metered, fake camera + mic)
 ./tools/build_android.sh                                # -> build/android/Syntholiloquy.apk
+(cd deploy/ai-proxy && pytest -q tests)                 # AI service: validation, limits, CORS
+godot --headless --path . -s tools/ai/export_schema.gd  # after changing the AI bridge schema
 ```
 
 CI (`.github/workflows/build.yml`) runs all of the above on every push. Tags
@@ -82,6 +93,7 @@ platform layer makes it run outside the Pillowfort host:
 | `pillowfort/storage.gd` | storage singleton; adds a local JSON backend with the same limits and auto-save contract on native |
 | `scripts/export_sink.gd` | single owner for MIDI/WAV output (download on web, `Download/` on Android) |
 | `app/telemetry.gd` | privacy-first diagnostics (session, health, engine errors). See [docs/PRIVACY.md](docs/PRIVACY.md) |
+| `scripts/ai_patch_client.gd` + `deploy/ai-proxy/` | ASK AI: in-app client and the FastAPI service (HF Docker Space) that turns a request into validated bridge commands |
 | `tools/` | build scripts, Chromium verifier, icon/social-card renderer |
 
 ## Docs
