@@ -19,6 +19,7 @@ enum SynthSubTab {
 
 @onready var _bg_rect: TextureRect = $BgRect
 @onready var _particle_swarm: ParticleSwarmVisualizer = $ParticleSwarm
+@onready var _gen_particles: GenerativeParticleVisualizer = $GenerativeParticles
 @onready var _spectrum_viz: SpectrumVisualizer = $SpectrumVisualizer
 @onready var _playfield: SynthPlayfield = $Playfield
 @onready var _beat_playfield: BeatPlayfield = $BeatPlayfield
@@ -31,9 +32,13 @@ enum SynthSubTab {
 @onready var _step_seq: StepSequencer = $StepSequencer
 @onready var _launch_engine: LaunchPadEngine = $LaunchPadEngine
 @onready var _midi_rec: MidiRecorder = $MidiRecorder
+@onready var _midi_in: MidiInputManager = $MidiInputManager
 @onready var _stem_exporter: StemExporter = $StemExporter
 @onready var _gyro: GyroController = $GyroController
 @onready var _air_theremin: AirThereminTracker = $AirThereminTracker
+@onready var _mic: MicAudioAnalyzer = $MicAudioAnalyzer
+@onready var _chord_mem: ChordMemoryEngine = $ChordMemoryEngine
+@onready var _llm_bridge: LlmBridge = $LlmBridge
 @onready var _click_sfx: AudioStreamPlayer = $UiClickPlayer
 @onready var _preset_sfx: AudioStreamPlayer = $UiPresetPlayer
 
@@ -73,23 +78,39 @@ enum SynthSubTab {
 @onready var _clear_drone_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/ClearDroneBtn
 @onready var _gyro_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/GyroBtn
 @onready var _zero_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/ZeroBtn
+@onready var _mic_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/MicBtn
+@onready var _midi_in_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/MidiInBtn
 @onready var _ui_size_btn: Button = $HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox/UiSizeBtn
 
 # XY Performance Pad HUD Bar
 @onready var _xy_bar_panel: PanelContainer = $HudLayer/HudRoot/MainVBox/XyBarPanel
-@onready var _x_axis_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/XAxisLbl
-@onready var _x_axis_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/XAxisOption
-@onready var _x_val_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/XValLabel
-@onready var _swap_axes_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/SwapAxesBtn
-@onready var _y_axis_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/YAxisLbl
-@onready var _y_axis_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/YAxisOption
-@onready var _y_val_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/YValLabel
-@onready var _puck_count_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/PuckCountLabel
-@onready var _xy_latch_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/XyLatchBtn
-@onready var _xy_clear_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox/XyClearBtn
+@onready var _xy_bar_hbox: HBoxContainer = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox
+@onready var _xy_bar_row2: HBoxContainer = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarRow2
+@onready var _xy_mode_axes_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XyModeAxesBtn
+@onready var _xy_mode_morph_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XyModeMorphBtn
+@onready var _x_axis_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XAxisLbl
+@onready var _x_axis_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XAxisOption
+@onready var _x_val_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XValLabel
+@onready var _swap_axes_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/SwapAxesBtn
+@onready var _y_axis_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/YAxisLbl
+@onready var _y_axis_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/YAxisOption
+@onready var _y_val_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/YValLabel
+@onready var _morph_a_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphALbl
+@onready var _morph_a_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphAOption
+@onready var _morph_swap_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphSwapBtn
+@onready var _morph_b_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphBLbl
+@onready var _morph_b_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphBOption
+@onready var _morph_pct_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphPctLabel
+@onready var _morph_y_lbl: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphYLbl
+@onready var _morph_y_option: OptionButton = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphYOption
+@onready var _morph_audition_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/MorphAuditionBtn
+@onready var _puck_count_label: Label = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/PuckCountLabel
+@onready var _xy_latch_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XyLatchBtn
+@onready var _xy_clear_btn: Button = $HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox/XyClearBtn
 
 # Synth Bottom Rack
 @onready var _bottom_panel: PanelContainer = $HudLayer/HudRoot/MainVBox/BottomPanel
+@onready var _spectrum_eq_bar: SpectrumEqBar = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SpectrumEqBar
 @onready var _synth_rack: VBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox
 @onready var _sub_main_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row1/SubTabBox/SubMainBtn
 @onready var _sub_osc_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row1/SubTabBox/SubOscBtn
@@ -113,12 +134,14 @@ enum SynthSubTab {
 @onready var _bank_preset_option: OptionButton = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/BankPresetOption
 @onready var _bank_next_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/BankNextBtn
 @onready var _bank_browse_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/BankBrowseBtn
+@onready var _ai_bridge_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/AiBridgeBtn
 @onready var _bank_desc_label: Label = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/BankDescLabel
 @onready var _palette_lbl: Label = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/PaletteLbl
 @onready var _palette_prev_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/PalettePrevBtn
 @onready var _palette_option: OptionButton = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/PaletteOption
 @onready var _palette_next_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/PaletteNextBtn
 @onready var _swarm_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/SwarmBtn
+@onready var _gen_particles_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/GenParticlesBtn
 @onready var _viz_mode_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow/VizModeBtn
 @onready var _preset_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/MainTopRow/PresetBox
 @onready var _space_preset_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/MainTopRow/SpacePresetBtn
@@ -151,14 +174,16 @@ enum SynthSubTab {
 
 @onready var _page_arp: VBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp
 @onready var _arp_mode_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow/ArpModeBox
-@onready var _arp_rate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow/ArpRateBox
 @onready var _arp_oct_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow/ArpOctBox
-@onready var _chord_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow/ChordBox
+@onready var _arp_latch_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow/ArpLatchBtn
+@onready var _arp_rate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow/ArpRateBox
+@onready var _arp_gate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow/ArpGateBox
+@onready var _arp_swing_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow/ArpSwingBox
+@onready var _chord_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow/ChordBox
 @onready var _arp_preset_option: OptionButton = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow/ArpPresetOption
 @onready var _arp_len_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow/ArpLenBtn
 @onready var _arp_rhythm_preset_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow/ArpRhythmPresetBtn
 @onready var _arp_rhythm_grid: ArpRhythmGrid = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow/ArpRhythmGrid
-@onready var _arp_gate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow/ArpGateBox
 @onready var _smart_chord_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ProgRow/SmartChordBtn
 @onready var _chord_prog_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ProgRow/ChordProgBox
 @onready var _prog_step_mode_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ProgRow/ProgStepModeBtn
@@ -199,6 +224,13 @@ enum SynthSubTab {
 @onready var _res_sweep_monitor: LfoMonitor = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/ResSweepRow/ResSweepMonitor
 @onready var _res_sweep_sliders_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/ResSweepRow/ResSweepSlidersBox
 @onready var _res_sweep_live_label: Label = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/ResSweepRow/ResSweepLiveLabel
+@onready var _bus_comp_row: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow
+@onready var _bus_comp_lbl: Label = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow/BusCompLbl
+@onready var _bus_comp_toggle_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow/BusCompToggleBtn
+@onready var _bus_comp_preset_option: OptionButton = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow/BusCompPresetOption
+@onready var _bus_comp_sliders_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow/BusCompSlidersBox
+@onready var _master_comp_meter: MasterCompMeter = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow/MasterCompMeter
+@onready var _master_out_row: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/MasterOutRow
 @onready var _master_out_lbl: Label = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/MasterOutRow/MasterOutLbl
 @onready var _limiter_toggle_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/MasterOutRow/LimiterToggleBtn
 @onready var _master_preset_option: OptionButton = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/MasterOutRow/MasterPresetOption
@@ -230,12 +262,17 @@ enum SynthSubTab {
 @onready var _seq_clr_synth_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow1/SeqClrSynthBtn
 @onready var _seq_clr_beat_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow1/SeqClrBeatBtn
 @onready var _seq_clr_all_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow1/SeqClrAllBtn
+@onready var _seq_rate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2/SeqRateBox
+@onready var _seq_gate_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2/SeqGateBox
+@onready var _seq_swing_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2/SeqSwingBox
+@onready var _seq_midi_mode_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2/SeqMidiModeBtn
 
 # Programmable Launch Pads Bottom Rack
 @onready var _launch_rack: VBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox
 @onready var _launch_quant_box: HBoxContainer = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchQuantBox
 @onready var _launch_solo_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchSoloBtn
 @onready var _launch_edit_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchEditBtn
+@onready var _launch_sync_mem_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchSyncMemBtn
 @onready var _launch_stop_all_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchStopAllBtn
 @onready var _launch_reset_btn: Button = $HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1/LaunchResetBtn
 
@@ -270,6 +307,7 @@ var _lfo2_wave_buttons: Array[Button] = []
 var _arp_mode_buttons: Array[Button] = []
 var _arp_rate_buttons: Array[Button] = []
 var _arp_oct_buttons: Array[Button] = []
+var _seq_rate_buttons: Array[Button] = []
 var _chord_buttons: Array[Button] = []
 var _chord_prog_buttons: Array[Button] = []
 var _beat_pattern_buttons: Array[Button] = []
@@ -283,6 +321,9 @@ var _sliders: Dictionary = {}  # key -> { "slider": HSlider, "val": Label }
 var _active_tab: int = ActiveTab.SYNTH
 var _active_sub_tab: int = SynthSubTab.MAIN
 var _xy_pad_mode: bool = false
+var _morph_a_idx: int = 0
+var _morph_b_idx: int = 1
+var _last_xy_morph_pct_txt: String = ""
 var _active_preset_idx: int = 0
 var _active_bank_idx: int = -1
 var _all_bank_presets: Array[Dictionary] = []
@@ -290,6 +331,11 @@ var _user_presets: Array[Dictionary] = []
 var _favorite_ids: Dictionary = {}
 var _preset_browser: PresetBrowserModal
 var _stem_modal: StemExportModal
+var _tuner_panel: ChromaticTunerPanel
+var _midi_panel: MidiInputPanel
+var _prev_midi_dev_count: int = 0
+var _midi_btn_flash_on: bool = false
+var _tuner_a4_ref: float = 440.0
 var _active_palette_idx: int = 0
 var _patch_accent_color: Color = Color(0.10, 0.92, 1.0)
 var _accent_color: Color = Color(0.10, 0.92, 1.0)
@@ -313,8 +359,20 @@ var _master_input_gain_db: float = 0.0
 var _master_tube_drive: float = 0.18
 var _master_limiter_enabled: bool = true
 var _master_ceiling_db: float = -0.3
+var _master_comp_enabled: bool = true
+var _master_comp_threshold_db: float = -12.0
+var _master_comp_ratio: float = 2.5
+var _master_comp_attack_ms: float = 12.0
+var _master_comp_release_ms: float = 120.0
+var _master_comp_makeup_db: float = 2.0
+var _master_bus_comp: AudioEffectCompressor = null
+var _master_bus_comp_idx: int = -1
 var _master_bus_limiter: AudioEffectLimiter = null
 var _master_bus_limiter_idx: int = -1
+var _synth_bus_idx: int = -1
+var _beat_bus_idx: int = -1
+var _comp_env_db: float = -60.0
+var _comp_gr_db_live: float = 0.0
 var _sc_preset_idx: int = 2
 var _spatial_preset_idx: int = 0
 var _unsub_auto_save: Callable
@@ -342,8 +400,48 @@ var _last_xy_x_txt: String = ""
 var _last_xy_y_txt: String = ""
 var _last_lim_bus_enabled: int = -1
 var _last_lim_bus_ceil: float = -999.0
+var _last_comp_bus_enabled: int = -1
+var _last_comp_thresh: float = -999.0
+var _last_comp_ratio: float = -1.0
+var _last_comp_attack: float = -1.0
+var _last_comp_release: float = -1.0
+var _last_comp_makeup: float = -999.0
 var _last_res_sweep_txt: String = ""
 var _last_res_sweep_active: bool = false
+
+# Live Mic Sync UI & smooth BPM tracking state
+var _key_option: OptionButton
+var _scale_option: OptionButton
+var _arp_key_option: OptionButton
+var _arp_scale_option: OptionButton
+var _llm_modal: LlmBridgeModal
+var _mic_status_pill: PanelContainer
+var _mic_status_sb: StyleBoxFlat
+var _mic_status_dot: Label
+var _mic_status_lbl: Label
+var _mic_level_bar: ProgressBar
+var _mic_level_fill_sb: StyleBoxFlat
+var _mic_track_btn: Button
+var _mic_apply_btn: Button
+var _mic_recal_btn: Button
+var _mic_stop_btn: Button
+var _mic_target_bpm: float = 0.0
+var _mic_pulse_time: float = 0.0
+var _last_mic_badge_txt: String = ""
+var _last_mic_btn_txt: String = ""
+var _mic_lock_announced: bool = false
+
+# BPM-Locked Chord Memory UI controls (built inside ARP/CHORD rack)
+var _cm_enable_btn: Button
+var _cm_learn_btn: Button
+var _cm_auto_btn: Button
+var _cm_quant_btn: Button
+var _cm_vl_btn: Button
+var _cm_bass_btn: Button
+var _cm_inv_btn: Button
+var _cm_strum_btn: Button
+var _cm_bank_option: OptionButton
+var _cm_slot_buttons: Array[Button] = []
 
 # UI Size Scale Tiers (0 = 1x default compact, 1 = 1.25x medium, 2 = 1.5x large)
 const UI_SIZE_LABELS := ["UI: 1x", "UI: 1.25x", "UI: 1.5x"]
@@ -361,6 +459,7 @@ var _midi_box: HBoxContainer
 var _bank_theme_row: HBoxContainer
 var _bank_row2: HBoxContainer
 var _fx_aux_row: HBoxContainer
+var _bus_comp_wrap_row: HBoxContainer
 
 # Dynamic UI Expansion (floating magnified readout + smooth transform hover/press scaling)
 var _focus_layer: CanvasLayer
@@ -399,6 +498,8 @@ func _ready() -> void:
 	_setup_fonts_and_theme()
 	_setup_responsive_wrap_rows()
 	_build_dynamic_controls()
+	_apply_smart_form_polish()
+	_setup_mic_status_pill()
 	_setup_focus_overlay()
 	_wire_signals()
 	_register_expandable_controls(_hud_root)
@@ -415,21 +516,41 @@ func _ready() -> void:
 	_step_seq.midi_recorder = _midi_rec
 	_midi_rec.synth_engine = _synth
 	_midi_rec.beat_engine = _beat
+	_midi_in.synth_engine = _synth
+	_midi_in.midi_recorder = _midi_rec
+	_midi_in.step_sequencer = _step_seq
+	_midi_in.chord_memory = _chord_mem
+	_chord_mem.synth_engine = _synth
+	_chord_mem.beat_engine = _beat
+	_chord_mem.step_sequencer = _step_seq
+	_chord_mem.midi_recorder = _midi_rec
 	_stem_exporter.synth_engine = _synth
 	_stem_exporter.beat_engine = _beat
 	_spectrum_viz.synth_engine = _synth
 	_spectrum_viz.beat_engine = _beat
 	_spectrum_viz.gyro_controller = _gyro
+	if _spectrum_eq_bar != null:
+		_spectrum_eq_bar.spectrum_viz = _spectrum_viz
+		_spectrum_eq_bar.synth_engine = _synth
+		_spectrum_eq_bar.beat_engine = _beat
+		_spectrum_eq_bar.set_font(_font_mono)
 	_particle_swarm.spectrum_viz = _spectrum_viz
 	_particle_swarm.synth_engine = _synth
 	_particle_swarm.beat_engine = _beat
 	_particle_swarm.gyro_controller = _gyro
+	_gen_particles.spectrum_viz = _spectrum_viz
+	_gen_particles.synth_engine = _synth
+	_gen_particles.beat_engine = _beat
+	_gen_particles.gyro_controller = _gyro
+	_synth.note_triggered.connect(_gen_particles.on_note_attack)
+	_beat.drum_triggered.connect(_gen_particles.on_drum_hit)
 	_playfield.synth_engine = _synth
 	_playfield.gyro_controller = _gyro
 	_playfield.air_theremin = _air_theremin
 	_playfield.beat_engine = _beat
 	_playfield.loop_recorder = _looper
 	_playfield.step_sequencer = _step_seq
+	_playfield.chord_memory = _chord_mem
 	_beat_playfield.beat_engine = _beat
 	_beat_playfield.synth_engine = _synth
 	_xy_playfield.synth_engine = _synth
@@ -446,6 +567,13 @@ func _ready() -> void:
 	_launch_playfield.synth_engine = _synth
 	_launch_playfield.beat_engine = _beat
 
+	_llm_bridge.setup(self, _synth, _beat, _step_seq, _launch_engine, _chord_mem, _mic)
+	_llm_modal = LlmBridgeModal.new()
+	add_child(_llm_modal)
+	_llm_modal.setup(_llm_bridge, _font_bold, _font_reg, _font_mono, _accent_color)
+
+	_sync_master_compressor()
+	_sync_master_output()
 	_apply_sound_bank_by_index(10, false)
 	_switch_tab(ActiveTab.SYNTH)
 	_switch_synth_sub_tab(SynthSubTab.MAIN)
@@ -496,6 +624,7 @@ func _setup_master_audio_bus() -> void:
 		stereo_enh.time_pullout_ms = 0.0
 		stereo_enh.surround = 0.0
 		AudioServer.add_bus_effect(synth_bus_idx, stereo_enh)
+	_synth_bus_idx = synth_bus_idx
 
 	# Dedicated Beat bus with subtle tight studio room ambience
 	var beat_bus_idx := AudioServer.get_bus_index(&"Beat")
@@ -515,8 +644,9 @@ func _setup_master_audio_bus() -> void:
 		room.dry = 1.0
 		room.wet = 0.08
 		AudioServer.add_bus_effect(beat_bus_idx, room)
+	_beat_bus_idx = beat_bus_idx
 
-	# Master bus punchy studio glue compressor + brickwall safety limiter + FFT spectrum analyzer
+	# Master bus punchy studio glue compressor -> brickwall safety limiter -> FFT spectrum analyzer
 	var has_comp := false
 	var has_limiter := false
 	var has_spectrum := false
@@ -524,6 +654,8 @@ func _setup_master_audio_bus() -> void:
 		var fx := AudioServer.get_bus_effect(0, i)
 		if fx is AudioEffectCompressor:
 			has_comp = true
+			_master_bus_comp = fx as AudioEffectCompressor
+			_master_bus_comp_idx = i
 		elif fx is AudioEffectLimiter:
 			has_limiter = true
 			_master_bus_limiter = fx as AudioEffectLimiter
@@ -532,13 +664,15 @@ func _setup_master_audio_bus() -> void:
 			has_spectrum = true
 	if not has_comp:
 		var comp := AudioEffectCompressor.new()
-		comp.threshold = -11.5
-		comp.ratio = 2.6
-		comp.attack_us = 8000.0
-		comp.release_ms = 95.0
-		comp.gain = 1.2
-		comp.mix = 0.88
+		comp.threshold = _master_comp_threshold_db
+		comp.ratio = _master_comp_ratio
+		comp.attack_us = clampf(_master_comp_attack_ms * 1000.0, 500.0, 50000.0)
+		comp.release_ms = _master_comp_release_ms
+		comp.gain = _master_comp_makeup_db
+		comp.mix = 1.0
 		AudioServer.add_bus_effect(0, comp)
+		_master_bus_comp = comp
+		_master_bus_comp_idx = AudioServer.get_bus_effect_count(0) - 1
 	if not has_limiter:
 		var lim := AudioEffectLimiter.new()
 		lim.ceiling_db = _master_ceiling_db
@@ -584,31 +718,34 @@ func _setup_fonts_and_theme() -> void:
 	_ui_theme.default_font_size = 12
 
 	_panel_sb = StyleBoxFlat.new()
-	_panel_sb.bg_color = Color(0.04, 0.05, 0.11, 0.86)
-	_panel_sb.border_color = Color(0.14, 0.80, 0.96, 0.36)
+	_panel_sb.bg_color = Color(0.032, 0.042, 0.095, 0.90)
+	_panel_sb.border_color = Color(0.16, 0.82, 0.98, 0.34)
 	_panel_sb.set_border_width_all(1)
-	_panel_sb.set_corner_radius_all(10)
-	_panel_sb.content_margin_left = 10.0
-	_panel_sb.content_margin_right = 10.0
-	_panel_sb.content_margin_top = 6.0
-	_panel_sb.content_margin_bottom = 6.0
+	_panel_sb.set_corner_radius_all(12)
+	_panel_sb.content_margin_left = 9.0
+	_panel_sb.content_margin_right = 9.0
+	_panel_sb.content_margin_top = 5.0
+	_panel_sb.content_margin_bottom = 5.0
+	_panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	_panel_sb.shadow_size = 8
+	_panel_sb.shadow_offset = Vector2(0, 2)
 	_ui_theme.set_stylebox("panel", "PanelContainer", _panel_sb)
 	_top_panel_sb = _panel_sb.duplicate()
 	_top_panel.add_theme_stylebox_override("panel", _top_panel_sb)
 
 	_style_pill_off = StyleBoxFlat.new()
-	_style_pill_off.bg_color = Color(0.09, 0.11, 0.20, 0.92)
-	_style_pill_off.border_color = Color(0.28, 0.36, 0.56, 0.55)
+	_style_pill_off.bg_color = Color(0.075, 0.098, 0.185, 0.92)
+	_style_pill_off.border_color = Color(0.24, 0.34, 0.56, 0.48)
 	_style_pill_off.set_border_width_all(1)
-	_style_pill_off.set_corner_radius_all(6)
-	_style_pill_off.content_margin_left = 6.5
-	_style_pill_off.content_margin_right = 6.5
+	_style_pill_off.set_corner_radius_all(7)
+	_style_pill_off.content_margin_left = 6.0
+	_style_pill_off.content_margin_right = 6.0
 	_style_pill_off.content_margin_top = 4.0
 	_style_pill_off.content_margin_bottom = 4.0
 
 	_style_pill_hover = _style_pill_off.duplicate()
-	_style_pill_hover.bg_color = Color(0.14, 0.18, 0.32, 0.96)
-	_style_pill_hover.border_color = Color(0.35, 0.85, 1.0, 0.78)
+	_style_pill_hover.bg_color = Color(0.13, 0.18, 0.32, 0.96)
+	_style_pill_hover.border_color = Color(0.32, 0.86, 1.0, 0.80)
 
 	_ui_theme.set_stylebox("normal", "Button", _style_pill_off)
 	_ui_theme.set_stylebox("hover", "Button", _style_pill_hover)
@@ -617,7 +754,7 @@ func _setup_fonts_and_theme() -> void:
 	_ui_theme.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	_ui_theme.set_font("font", "Button", _font_bold)
 	_ui_theme.set_font_size("font_size", "Button", 12)
-	_ui_theme.set_color("font_color", "Button", Color(0.78, 0.86, 0.96))
+	_ui_theme.set_color("font_color", "Button", Color(0.80, 0.88, 0.98))
 	_ui_theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0))
 	_ui_theme.set_color("font_pressed_color", "Button", Color(0.04, 0.06, 0.10))
 	_ui_theme.set_color("font_disabled_color", "Button", Color(0.42, 0.48, 0.62, 0.58))
@@ -633,17 +770,19 @@ func _setup_fonts_and_theme() -> void:
 	_ui_theme.set_color("font_pressed_color", "OptionButton", Color(1.0, 1.0, 1.0))
 
 	_popup_sb = StyleBoxFlat.new()
-	_popup_sb.bg_color = Color(0.05, 0.06, 0.14, 0.97)
+	_popup_sb.bg_color = Color(0.042, 0.055, 0.13, 0.98)
 	_popup_sb.border_color = Color(0.18, 0.88, 1.0, 0.65)
 	_popup_sb.set_border_width_all(1)
-	_popup_sb.set_corner_radius_all(8)
+	_popup_sb.set_corner_radius_all(9)
 	_popup_sb.content_margin_left = 6.0
 	_popup_sb.content_margin_right = 6.0
 	_popup_sb.content_margin_top = 6.0
 	_popup_sb.content_margin_bottom = 6.0
+	_popup_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	_popup_sb.shadow_size = 10
 	var popup_hover_sb := StyleBoxFlat.new()
 	popup_hover_sb.bg_color = Color(0.16, 0.24, 0.44, 0.95)
-	popup_hover_sb.set_corner_radius_all(4)
+	popup_hover_sb.set_corner_radius_all(5)
 	_ui_theme.set_stylebox("panel", "PopupMenu", _popup_sb)
 	_ui_theme.set_stylebox("hover", "PopupMenu", popup_hover_sb)
 	_ui_theme.set_font("font", "PopupMenu", _font_bold)
@@ -652,14 +791,16 @@ func _setup_fonts_and_theme() -> void:
 	_ui_theme.set_color("font_hover_color", "PopupMenu", Color(1.0, 1.0, 1.0))
 
 	_slider_bg_sb = StyleBoxFlat.new()
-	_slider_bg_sb.bg_color = Color(0.10, 0.13, 0.24, 0.95)
+	_slider_bg_sb.bg_color = Color(0.08, 0.11, 0.22, 0.95)
+	_slider_bg_sb.border_color = Color(0.22, 0.34, 0.56, 0.42)
+	_slider_bg_sb.set_border_width_all(1)
 	_slider_bg_sb.set_corner_radius_all(4)
 	_slider_bg_sb.content_margin_top = 4.0
 	_slider_bg_sb.content_margin_bottom = 4.0
 	_ui_theme.set_stylebox("slider", "HSlider", _slider_bg_sb)
 
 	_grab_fill_sb = StyleBoxFlat.new()
-	_grab_fill_sb.bg_color = Color(0.10, 0.92, 1.0, 0.88)
+	_grab_fill_sb.bg_color = Color(0.10, 0.92, 1.0, 0.90)
 	_grab_fill_sb.set_corner_radius_all(4)
 	_ui_theme.set_stylebox("grabber_area", "HSlider", _grab_fill_sb)
 	_ui_theme.set_stylebox("grabber_area_highlight", "HSlider", _grab_fill_sb)
@@ -668,7 +809,7 @@ func _setup_fonts_and_theme() -> void:
 	_le_normal_sb.bg_color = Color(0.03, 0.04, 0.10, 0.94)
 	_le_normal_sb.border_color = Color(0.24, 0.54, 0.82, 0.58)
 	_le_normal_sb.set_border_width_all(1)
-	_le_normal_sb.set_corner_radius_all(6)
+	_le_normal_sb.set_corner_radius_all(7)
 	_le_normal_sb.content_margin_left = 10.0
 	_le_normal_sb.content_margin_right = 10.0
 	_le_normal_sb.content_margin_top = 3.0
@@ -727,6 +868,19 @@ func _setup_fonts_and_theme() -> void:
 	_puck_count_label.add_theme_font_size_override("font_size", 11)
 	_puck_count_label.add_theme_color_override("font_color", Color(0.74, 0.86, 0.98, 0.84))
 
+	_morph_a_lbl.add_theme_font_override("font", _font_bold)
+	_morph_a_lbl.add_theme_font_size_override("font_size", 12)
+	_morph_a_lbl.add_theme_color_override("font_color", Color(0.18, 0.95, 1.0))
+	_morph_b_lbl.add_theme_font_override("font", _font_bold)
+	_morph_b_lbl.add_theme_font_size_override("font_size", 12)
+	_morph_b_lbl.add_theme_color_override("font_color", Color(1.0, 0.28, 0.84))
+	_morph_pct_label.add_theme_font_override("font", _font_mono)
+	_morph_pct_label.add_theme_font_size_override("font_size", 11)
+	_morph_pct_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+	_morph_y_lbl.add_theme_font_override("font", _font_bold)
+	_morph_y_lbl.add_theme_font_size_override("font_size", 11)
+	_morph_y_lbl.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+
 	_prog_status_label.add_theme_font_override("font", _font_mono)
 	_prog_status_label.add_theme_font_size_override("font_size", 11)
 	_prog_status_label.add_theme_color_override("font_color", Color(0.96, 0.35, 0.88))
@@ -749,6 +903,11 @@ func _setup_fonts_and_theme() -> void:
 	_res_sweep_live_label.add_theme_font_size_override("font_size", 11)
 	_res_sweep_live_label.add_theme_color_override("font_color", Color(0.72, 0.84, 0.96, 0.78))
 
+	_bus_comp_lbl.add_theme_font_override("font", _font_bold)
+	_bus_comp_lbl.add_theme_font_size_override("font_size", 11)
+	_bus_comp_lbl.add_theme_color_override("font_color", Color(0.22, 0.94, 1.0))
+	_master_comp_meter.set_fonts(_font_bold, _font_mono)
+
 	_master_out_lbl.add_theme_font_override("font", _font_bold)
 	_master_out_lbl.add_theme_font_size_override("font_size", 11)
 	_master_out_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.22))
@@ -768,14 +927,16 @@ func _make_active_pill_style(col: Color) -> StyleBoxFlat:
 	var pad_h := _style_pill_off.content_margin_left if _style_pill_off != null else 8.0
 	var pad_v := _style_pill_off.content_margin_top if _style_pill_off != null else 4.0
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(col.r, col.g, col.b, 0.90)
-	sb.border_color = Color(1.0, 1.0, 1.0, 0.85)
+	sb.bg_color = Color(col.r, col.g, col.b, 0.92)
+	sb.border_color = Color(1.0, 1.0, 1.0, 0.86)
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
+	sb.set_corner_radius_all(7)
 	sb.content_margin_left = pad_h
 	sb.content_margin_right = pad_h
 	sb.content_margin_top = pad_v
 	sb.content_margin_bottom = pad_v
+	sb.shadow_color = Color(col.r, col.g, col.b, 0.28)
+	sb.shadow_size = 5
 	_active_pill_cache[key] = sb
 	return sb
 
@@ -790,10 +951,12 @@ func _add_slider_control(parent: HBoxContainer, key: String, title: String, min_
 	lbl.text = title
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96, 0.88))
 	var val := Label.new()
 	val.text = ""
 	val.add_theme_font_override("font", _font_mono)
 	val.add_theme_font_size_override("font_size", 11)
+	val.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0, 0.96))
 	hdr.add_child(lbl)
 	hdr.add_child(val)
 
@@ -820,13 +983,148 @@ func _add_slider_control(parent: HBoxContainer, key: String, title: String, min_
 	)
 	sl.mouse_exited.connect(func() -> void:
 		if _focus_active_slider_key != key:
-			lbl.remove_theme_color_override("font_color")
+			lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96, 0.88))
 	)
 
 	vbox.add_child(hdr)
 	vbox.add_child(sl)
 	parent.add_child(vbox)
 	_sliders[key] = {"slider": sl, "val": val, "lbl": lbl, "title": title, "vbox": vbox}
+
+
+func _setup_mic_status_pill() -> void:
+	var spacer := _hint_label.get_parent() if _hint_label != null else null
+	if spacer == null:
+		return
+
+	_mic_status_pill = PanelContainer.new()
+	_mic_status_pill.name = "MicStatusPill"
+	_mic_status_pill.visible = false
+	_mic_status_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_mic_status_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_mic_status_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_mic_status_pill.grow_vertical = Control.GROW_DIRECTION_END
+	_mic_status_pill.offset_top = 6.0
+	_mic_status_pill.offset_bottom = 38.0
+
+	_mic_status_sb = StyleBoxFlat.new()
+	_mic_status_sb.bg_color = Color(0.03, 0.06, 0.11, 0.92)
+	_mic_status_sb.border_color = Color(0.16, 1.0, 0.74, 0.82)
+	_mic_status_sb.set_border_width_all(1)
+	_mic_status_sb.set_corner_radius_all(12)
+	_mic_status_sb.content_margin_left = 10.0
+	_mic_status_sb.content_margin_right = 8.0
+	_mic_status_sb.content_margin_top = 4.0
+	_mic_status_sb.content_margin_bottom = 4.0
+	_mic_status_pill.add_theme_stylebox_override("panel", _mic_status_sb)
+
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_PASS
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 6)
+	_mic_status_pill.add_child(hb)
+
+	_mic_status_dot = Label.new()
+	_mic_status_dot.text = "●"
+	_mic_status_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mic_status_dot.add_theme_font_override("font", _font_bold)
+	_mic_status_dot.add_theme_font_size_override("font_size", 13)
+	_mic_status_dot.add_theme_color_override("font_color", Color(0.16, 1.0, 0.74))
+	hb.add_child(_mic_status_dot)
+
+	_mic_status_lbl = Label.new()
+	_mic_status_lbl.text = "MIC LISTENING..."
+	_mic_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mic_status_lbl.add_theme_font_override("font", _font_mono)
+	_mic_status_lbl.add_theme_font_size_override("font_size", 11)
+	_mic_status_lbl.add_theme_color_override("font_color", Color(0.86, 0.98, 1.0, 0.96))
+	hb.add_child(_mic_status_lbl)
+
+	_mic_level_bar = ProgressBar.new()
+	_mic_level_bar.min_value = 0.0
+	_mic_level_bar.max_value = 1.0
+	_mic_level_bar.value = 0.0
+	_mic_level_bar.show_percentage = false
+	_mic_level_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mic_level_bar.custom_minimum_size = Vector2(46.0, 6.0)
+	_mic_level_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.12, 0.20, 0.28, 0.72)
+	bg_sb.set_corner_radius_all(3)
+	_mic_level_fill_sb = StyleBoxFlat.new()
+	_mic_level_fill_sb.bg_color = Color(0.16, 1.0, 0.74, 0.95)
+	_mic_level_fill_sb.set_corner_radius_all(3)
+	_mic_level_bar.add_theme_stylebox_override("background", bg_sb)
+	_mic_level_bar.add_theme_stylebox_override("fill", _mic_level_fill_sb)
+	hb.add_child(_mic_level_bar)
+
+	_mic_track_btn = Button.new()
+	_mic_track_btn.text = "TRACK"
+	_mic_track_btn.focus_mode = Control.FOCUS_NONE
+	_mic_track_btn.tooltip_text = "Toggle Continuous Auto-Track vs Locked Calibration Snapshot"
+	_mic_track_btn.pressed.connect(func() -> void:
+		_play_click()
+		_mic.set_auto_track(not _mic.auto_track)
+		if not _mic.auto_track:
+			_mic_target_bpm = 0.0
+			_show_status_toast("MIC CALIBRATION LOCKED (MANUAL CONTROL)", 1.8, Color(1.0, 0.78, 0.26))
+		else:
+			_show_status_toast("MIC CONTINUOUS TRACKING ENABLED", 1.8, Color(0.16, 1.0, 0.78))
+		_refresh_ui_state()
+	)
+	hb.add_child(_mic_track_btn)
+
+	_mic_apply_btn = Button.new()
+	_mic_apply_btn.text = "APPLY"
+	_mic_apply_btn.focus_mode = Control.FOCUS_NONE
+	_mic_apply_btn.tooltip_text = "Immediately Snap Master BPM, Key & Modality to Detected Mic Values"
+	_mic_apply_btn.pressed.connect(func() -> void:
+		_play_click()
+		var applied_parts: Array[String] = []
+		if _mic.detected_bpm >= 60.0:
+			_beat.bpm = clampf(roundf(_mic.detected_bpm), 60.0, 180.0)
+			_mic_target_bpm = _beat.bpm
+			applied_parts.append("%d BPM" % int(round(_beat.bpm)))
+		if _mic.detected_root >= 0:
+			_synth.root_semitone = posmod(_mic.detected_root, 12)
+			_synth.scale_mode = clampi(_mic.detected_scale, 0, SynthPresets.SCALE_NAMES.size() - 1)
+			_synth.refresh_voice_pitches()
+			applied_parts.append(_mic.get_detected_key_short())
+		if applied_parts.is_empty():
+			_show_status_toast("PLAY AUDIO TO DETECT BPM / KEY FIRST", 2.0, Color(1.0, 0.68, 0.28))
+		else:
+			_show_status_toast("● APPLIED MIC CALIBRATION: %s" % " · ".join(applied_parts), 2.2, Color(0.18, 1.0, 0.78))
+		_refresh_ui_state()
+	)
+	hb.add_child(_mic_apply_btn)
+
+	_mic_recal_btn = Button.new()
+	_mic_recal_btn.text = "RE-CAL"
+	_mic_recal_btn.focus_mode = Control.FOCUS_NONE
+	_mic_recal_btn.tooltip_text = "Reset Mic Buffers and Recalibrate BPM & Key Fresh"
+	_mic_recal_btn.pressed.connect(func() -> void:
+		_play_click()
+		_mic_target_bpm = 0.0
+		_mic_lock_announced = false
+		_mic.force_recalibrate()
+		_show_status_toast("MIC RECALIBRATING...", 1.6, Color(0.18, 0.90, 1.0))
+		_refresh_ui_state()
+	)
+	hb.add_child(_mic_recal_btn)
+
+	_mic_stop_btn = Button.new()
+	_mic_stop_btn.text = "×"
+	_mic_stop_btn.focus_mode = Control.FOCUS_NONE
+	_mic_stop_btn.tooltip_text = "Stop Microphone Calibration"
+	_mic_stop_btn.pressed.connect(func() -> void:
+		_play_click()
+		_mic_target_bpm = 0.0
+		_mic.set_enabled(false)
+		_refresh_ui_state()
+	)
+	hb.add_child(_mic_stop_btn)
+
+	spacer.add_child(_mic_status_pill)
 
 
 func _setup_focus_overlay() -> void:
@@ -1104,6 +1402,74 @@ func _setup_responsive_wrap_rows() -> void:
 		_page_fx.add_child(_fx_aux_row)
 		_page_fx.move_child(_fx_aux_row, _fx_top_hbox.get_index() + 1)
 
+	if _page_fx != null and _bus_comp_row != null:
+		_bus_comp_wrap_row = HBoxContainer.new()
+		_bus_comp_wrap_row.name = "BusCompWrapRow"
+		_bus_comp_wrap_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		_bus_comp_wrap_row.add_theme_constant_override("separation", 8)
+		_bus_comp_wrap_row.visible = false
+		_page_fx.add_child(_bus_comp_wrap_row)
+		_page_fx.move_child(_bus_comp_wrap_row, _bus_comp_row.get_index() + 1)
+
+
+func _make_smart_divider(height_px: float = 20.0) -> ColorRect:
+	var div := ColorRect.new()
+	div.custom_minimum_size = Vector2(1.0, height_px)
+	div.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	div.color = Color(0.32, 0.50, 0.78, 0.28)
+	div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return div
+
+
+func _wrap_in_smart_card(ctrl: Control, accent: Color) -> PanelContainer:
+	if ctrl == null:
+		return null
+	var p := ctrl.get_parent()
+	if p == null:
+		return null
+	var idx := ctrl.get_index()
+	var card := PanelContainer.new()
+	card.name = ctrl.name + "Card"
+	card.size_flags_horizontal = ctrl.size_flags_horizontal
+	card.mouse_filter = Control.MOUSE_FILTER_PASS
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.048, 0.064, 0.135, 0.78)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.30)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	card.add_theme_stylebox_override("panel", sb)
+	p.remove_child(ctrl)
+	card.add_child(ctrl)
+	p.add_child(card)
+	p.move_child(card, idx)
+	return card
+
+
+func _apply_smart_form_polish() -> void:
+	# Subtle vertical hairline dividers between logical functional groups in Top Bar & Bottom Rack
+	if _top_hbox != null and _tuner != null and _tuner.get_parent() == _top_hbox:
+		var d1 := _make_smart_divider(22.0)
+		_top_hbox.add_child(d1)
+		_top_hbox.move_child(d1, _tuner.get_index())
+	if _row1_hbox != null and _wave_box != null and _wave_box.get_parent() == _row1_hbox:
+		var d2 := _make_smart_divider(20.0)
+		_row1_hbox.add_child(d2)
+		_row1_hbox.move_child(d2, _wave_box.get_index())
+
+	# Frame the Master Dynamics & Bus Compressor rows in sleek recessed smart-form module cards
+	_wrap_in_smart_card(_bus_comp_row, Color(0.18, 0.92, 1.0))
+	_wrap_in_smart_card(_master_out_row, Color(1.0, 0.64, 0.20))
+
+	# Keep _bus_comp_wrap_row positioned right after BusCompRow's card
+	if _page_fx != null and _bus_comp_wrap_row != null and _bus_comp_row != null:
+		var bc_holder := _bus_comp_row.get_parent()
+		if bc_holder != null and bc_holder.get_parent() == _page_fx:
+			_page_fx.move_child(_bus_comp_wrap_row, bc_holder.get_index() + 1)
+
 
 func _reparent_keep(ctrl: Control, new_parent: Node) -> void:
 	if ctrl == null or new_parent == null or ctrl.get_parent() == new_parent:
@@ -1119,8 +1485,8 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 	var s: float = UI_SIZE_SCALES[_ui_size_tier]
 	var wrap_rows := (_ui_size_tier > 0)
 	var font_scale := 1.0 if _ui_size_tier == 0 else (1.18 if _ui_size_tier == 1 else 1.32)
-	var pad_h := 6.5 if _ui_size_tier == 0 else (8.0 if _ui_size_tier == 1 else 9.0)
-	var pad_v := 4.0 if _ui_size_tier == 0 else (6.0 if _ui_size_tier == 1 else 6.8)
+	var pad_h := 6.0 if _ui_size_tier == 0 else (7.5 if _ui_size_tier == 1 else 8.5)
+	var pad_v := 4.0 if _ui_size_tier == 0 else (4.8 if _ui_size_tier == 1 else 5.5)
 
 	# Reflow wide horizontal bars into 2 clean centered rows when enlarged (zero off-screen clipping!)
 	if _top_row2 != null and _top_hbox != null and _toggle_box != null:
@@ -1140,6 +1506,7 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 		_reparent_keep(_palette_option, b_target)
 		_reparent_keep(_palette_next_btn, b_target)
 		_reparent_keep(_swarm_btn, b_target)
+		_reparent_keep(_gen_particles_btn, b_target)
 		_reparent_keep(_viz_mode_btn, b_target)
 		_bank_row2.visible = wrap_rows
 	if _fx_aux_row != null and _fx_top_hbox != null:
@@ -1147,6 +1514,18 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 		_reparent_keep(_sidechain_box, fx_aux_target)
 		_reparent_keep(_spatial_box, fx_aux_target)
 		_fx_aux_row.visible = wrap_rows
+	if _bus_comp_wrap_row != null:
+		_bus_comp_wrap_row.visible = false
+	if _xy_bar_row2 != null and _xy_bar_hbox != null:
+		var xy_aux_target: Node = _xy_bar_row2 if wrap_rows else _xy_bar_hbox
+		_reparent_keep(_morph_pct_label, xy_aux_target)
+		_reparent_keep(_morph_y_lbl, xy_aux_target)
+		_reparent_keep(_morph_y_option, xy_aux_target)
+		_reparent_keep(_morph_audition_btn, xy_aux_target)
+		_reparent_keep(_puck_count_label, xy_aux_target)
+		_reparent_keep(_xy_latch_btn, xy_aux_target)
+		_reparent_keep(_xy_clear_btn, xy_aux_target)
+		_xy_bar_row2.visible = wrap_rows
 
 	if _ui_theme != null:
 		_ui_theme.default_font_size = int(round(12.0 * font_scale))
@@ -1162,7 +1541,7 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 			sb.content_margin_top = pad_v
 			sb.content_margin_bottom = pad_v
 	if _slider_bg_sb != null:
-		var sl_pad := 4.0 if _ui_size_tier == 0 else (6.0 if _ui_size_tier == 1 else 8.0)
+		var sl_pad := 4.0 if _ui_size_tier == 0 else (5.0 if _ui_size_tier == 1 else 6.0)
 		_slider_bg_sb.content_margin_top = sl_pad
 		_slider_bg_sb.content_margin_bottom = sl_pad
 
@@ -1180,6 +1559,13 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 	_y_axis_lbl.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
 	_y_val_label.add_theme_font_size_override("font_size", int(round(12.0 * font_scale)))
 	_puck_count_label.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
+	_morph_a_lbl.add_theme_font_size_override("font_size", int(round(12.0 * font_scale)))
+	_morph_b_lbl.add_theme_font_size_override("font_size", int(round(12.0 * font_scale)))
+	_morph_pct_label.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
+	_morph_y_lbl.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
+	_morph_a_option.custom_minimum_size.x = round(154.0 * (1.0 + _ui_size_tier * 0.12))
+	_morph_b_option.custom_minimum_size.x = round(154.0 * (1.0 + _ui_size_tier * 0.12))
+	_morph_y_option.custom_minimum_size.x = round(114.0 * (1.0 + _ui_size_tier * 0.10))
 	_prog_status_label.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
 	_top_bpm_label.add_theme_font_size_override("font_size", int(round(13.0 * font_scale)))
 	_oct_val_label.add_theme_font_size_override("font_size", int(round(12.0 * font_scale)))
@@ -1187,13 +1573,23 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 	_res_sweep_lbl.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
 	_res_sweep_live_label.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
 	_res_sweep_live_label.custom_minimum_size.x = round(90.0 * font_scale)
-	_res_sweep_monitor.custom_minimum_size = Vector2(round(54.0 * s), round(30.0 * (1.0 + _ui_size_tier * 0.12)))
+	_res_sweep_monitor.custom_minimum_size = Vector2(round(54.0 * s), round(30.0 * (1.0 + _ui_size_tier * 0.08)))
+	_bus_comp_lbl.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
+	_bus_comp_preset_option.custom_minimum_size.x = round(96.0 * (1.0 + _ui_size_tier * 0.06))
+	_master_comp_meter.custom_minimum_size = Vector2(round(196.0 * (1.0 + _ui_size_tier * 0.04)), 34.0)
 	_master_out_lbl.add_theme_font_size_override("font_size", int(round(11.0 * font_scale)))
+	_master_limiter_meter.custom_minimum_size = Vector2(round(236.0 * (1.0 + _ui_size_tier * 0.04)), 34.0)
 	_hint_label.add_theme_font_size_override("font_size", int(round(13.0 * font_scale)))
+	if _mic_status_lbl != null:
+		_mic_status_lbl.add_theme_font_size_override("font_size", int(round(12.0 * font_scale)))
+	if _mic_status_dot != null:
+		_mic_status_dot.add_theme_font_size_override("font_size", int(round(13.0 * font_scale)))
+	if _mic_level_bar != null:
+		_mic_level_bar.custom_minimum_size = Vector2(round(48.0 * s), round(6.0 * font_scale))
 
 	# Scale slider labels & touch height
 	var sl_font := int(round(11.0 * font_scale))
-	var sl_min_h := 16.0 if _ui_size_tier == 0 else (22.0 if _ui_size_tier == 1 else 24.0)
+	var sl_min_h := 16.0 if _ui_size_tier == 0 else (18.0 if _ui_size_tier == 1 else 20.0)
 	for key in _sliders:
 		var entry: Dictionary = _sliders[key]
 		(entry["lbl"] as Label).add_theme_font_size_override("font_size", sl_font)
@@ -1201,11 +1597,19 @@ func _apply_ui_size_tier(tier: int, show_toast: bool = false) -> void:
 		(entry["slider"] as HSlider).custom_minimum_size.y = sl_min_h
 
 	# Scale custom interactive rack widgets proportionally
-	_tuner.custom_minimum_size = Vector2(128.0 if _ui_size_tier == 0 else round(156.0 * (1.0 + (_ui_size_tier * 0.08))), round(34.0 * s))
+	_tuner.custom_minimum_size = Vector2(118.0 if _ui_size_tier == 0 else round(156.0 * (1.0 + (_ui_size_tier * 0.08))), round(34.0 * (1.0 + _ui_size_tier * 0.10)))
+	if _tuner_panel != null:
+		_tuner_panel.set_ui_scale(s, font_scale)
+	if _midi_panel != null:
+		_midi_panel.set_ui_scale(s, font_scale)
+	if _spectrum_eq_bar != null:
+		_spectrum_eq_bar.set_ui_scale(s, font_scale)
+		if _ui_size_tier > 0:
+			_spectrum_eq_bar.custom_minimum_size.y = 34.0 if _ui_size_tier == 1 else 30.0
 	_gyro_radar.custom_minimum_size = Vector2(round(38.0 * s), round(38.0 * s))
-	_spatial_pad.custom_minimum_size = Vector2(round(78.0 * (1.0 + _ui_size_tier * 0.12)), round(68.0 * (1.0 + _ui_size_tier * 0.04)))
+	_spatial_pad.custom_minimum_size = Vector2(round(78.0 * (1.0 + _ui_size_tier * 0.10)), 64.0)
 	if _page_fx != null:
-		_page_fx.add_theme_constant_override("separation", 5 if _ui_size_tier == 0 else (4 if _ui_size_tier == 1 else 3))
+		_page_fx.add_theme_constant_override("separation", 4 if _ui_size_tier == 0 else 2)
 	_mood_input.custom_minimum_size.y = round(28.0 * s)
 
 	_refresh_ui_state()
@@ -1255,6 +1659,79 @@ func _build_dynamic_controls() -> void:
 			_stem_modal.set_progress(cur_idx, tot, msg)
 	)
 
+	# Dedicated Floating Real-Time Chromatic Pitch Tuner Display Module
+	_tuner_panel = ChromaticTunerPanel.new()
+	add_child(_tuner_panel)
+	_tuner_panel.setup(_font_bold, _font_reg, _font_mono, _accent_color)
+	_tuner_panel.set_a4_reference(_tuner_a4_ref)
+	_tuner_panel.closed.connect(func() -> void:
+		_play_click()
+		_tuner.set_panel_open(false)
+	)
+	_tuner_panel.a4_ref_changed.connect(func(a4_hz: float) -> void:
+		_play_click()
+		_tuner_a4_ref = a4_hz
+		_tuner.set_a4_reference(a4_hz)
+		_show_status_toast("Tuner Reference: A4 = %d Hz" % int(round(a4_hz)), 1.8, _accent_color)
+	)
+	_tuner.tuner_clicked.connect(func() -> void:
+		_play_click()
+		if _tuner_panel != null:
+			_tuner_panel.toggle_open()
+			_tuner.set_panel_open(_tuner_panel.is_open())
+	)
+
+	# Dedicated Floating Web MIDI Input Drawer
+	_midi_panel = MidiInputPanel.new()
+	add_child(_midi_panel)
+	_midi_panel.setup(_midi_in, _font_bold, _font_reg, _font_mono, _accent_color)
+	_midi_panel.closed.connect(func() -> void:
+		_play_click()
+		_refresh_ui_state()
+	)
+	_midi_panel.scan_requested.connect(func() -> void:
+		_play_click()
+		_midi_in.request_access()
+		_show_status_toast("Scanning for MIDI devices...", 1.8, Color(0.14, 1.0, 0.72))
+	)
+	_midi_panel.panic_requested.connect(func() -> void:
+		_play_click()
+		_midi_in.panic_all_notes_off(true)
+		_synth.clear_drone_voices()
+		_show_status_toast("MIDI PANIC · All Notes Off", 1.8, Color(1.0, 0.68, 0.16))
+	)
+	_midi_in_btn.pressed.connect(func() -> void:
+		_play_click()
+		if _midi_in.status == MidiInputManager.Status.OFF or _midi_in.status == MidiInputManager.Status.DENIED:
+			_midi_in.request_access()
+		if _midi_panel != null:
+			_midi_panel.toggle_open()
+		_refresh_ui_state()
+	)
+	_midi_in.state_changed.connect(func() -> void:
+		if _midi_panel != null:
+			_midi_panel.refresh_from_manager()
+		_refresh_ui_state()
+	)
+	_midi_in.devices_changed.connect(func() -> void:
+		var dev_n := _midi_in.get_device_count()
+		if dev_n > _prev_midi_dev_count:
+			var newest: Dictionary = _midi_in.devices[dev_n - 1]
+			_show_status_toast("MIDI CONNECTED · %s" % str(newest.get("name", "Controller")), 2.6, Color(0.14, 1.0, 0.72))
+		elif dev_n < _prev_midi_dev_count and _prev_midi_dev_count > 0:
+			_show_status_toast("MIDI DEVICE DISCONNECTED", 2.2, Color(1.0, 0.68, 0.16))
+		_prev_midi_dev_count = dev_n
+		if _midi_panel != null:
+			_midi_panel.refresh_from_manager()
+		_refresh_ui_state()
+	)
+	_midi_in.cc_param_changed.connect(func(param_key: String, norm_val: float) -> void:
+		if param_key == "cutoff" and _focus_active_slider_key != "cutoff":
+			_set_slider_val("cutoff", norm_val, "%d%%" % int(round(norm_val * 100.0)))
+		elif param_key == "res" and _focus_active_slider_key != "res":
+			_set_slider_val("res", norm_val, "%d%%" % int(round(norm_val * 100.0)))
+	)
+
 	# Custom Glowing Color Palette Theme selector
 	_palette_option.clear()
 	for i in range(SynthPresets.COLOR_PALETTES.size()):
@@ -1272,6 +1749,10 @@ func _build_dynamic_controls() -> void:
 		_y_axis_option.add_item(pname, pid)
 	_x_axis_option.select(_x_axis_option.get_item_index(SynthEngine.XyParam.FILTER_CUTOFF))
 	_y_axis_option.select(_y_axis_option.get_item_index(SynthEngine.XyParam.RESONANCE))
+	_morph_y_option.clear()
+	for mdef in XyPerformancePad.MORPH_Y_DEFS:
+		_morph_y_option.add_item(str(mdef["name"]), int(mdef["id"]))
+	_morph_y_option.select(_morph_y_option.get_item_index(SynthEngine.MorphYTarget.BRIGHTNESS))
 	# 8 Synth Presets
 	for i in range(SynthPresets.PRESETS.size()):
 		var p: Dictionary = SynthPresets.PRESETS[i]
@@ -1300,20 +1781,36 @@ func _build_dynamic_controls() -> void:
 		_wave_box.add_child(btn)
 		_wave_buttons.append(btn)
 
-	# Scales
-	for i in range(SynthPresets.SCALE_NAMES.size()):
-		var btn := Button.new()
-		btn.text = SynthPresets.SCALE_NAMES[i]
-		btn.focus_mode = Control.FOCUS_NONE
-		var idx := i
-		btn.pressed.connect(func() -> void:
-			_play_click()
-			_synth.scale_mode = idx
-			_synth.refresh_voice_pitches()
-			_refresh_ui_state()
-		)
-		_scale_box.add_child(btn)
-		_scale_buttons.append(btn)
+	# Master Root Key (12 Chromatic) & Modality / Scale (11 Scales) Selectors
+	_key_option = OptionButton.new()
+	_key_option.focus_mode = Control.FOCUS_NONE
+	_key_option.custom_minimum_size = Vector2(78, 0)
+	_key_option.fit_to_longest_item = false
+	_key_option.tooltip_text = "Select Master Root Key (C..B) for Synth Pads, Laser Harp, Launch Pads & Arpeggiator"
+	for ki in range(SynthPresets.NOTE_NAMES.size()):
+		_key_option.add_item("KEY: %s" % SynthPresets.NOTE_NAMES[ki], ki)
+	_key_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		_synth.root_semitone = posmod(idx, 12)
+		_synth.refresh_voice_pitches()
+		_refresh_ui_state()
+	)
+	_scale_box.add_child(_key_option)
+
+	_scale_option = OptionButton.new()
+	_scale_option.focus_mode = Control.FOCUS_NONE
+	_scale_option.custom_minimum_size = Vector2(114, 0)
+	_scale_option.fit_to_longest_item = false
+	_scale_option.tooltip_text = "Select Modality / Scale for Synth Pads, Laser Harp, Launch Pads & Arpeggiator"
+	for si in range(SynthPresets.SCALE_NAMES.size()):
+		_scale_option.add_item(SynthPresets.SCALE_NAMES[si], si)
+	_scale_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		_synth.scale_mode = clampi(idx, 0, SynthPresets.SCALE_NAMES.size() - 1)
+		_synth.refresh_voice_pitches()
+		_refresh_ui_state()
+	)
+	_scale_box.add_child(_scale_option)
 
 	# 4-Pole Resonant Multimode Analog Ladder Filter Modes (LP / HP / BP)
 	var filter_defs := [
@@ -1445,15 +1942,30 @@ func _build_dynamic_controls() -> void:
 		_set_slider_text("lfo2_pan", "%d%%" % int(round(v * 100.0)))
 	)
 
-	# ARP Modes, Rates, Octaves & Chord Modes
+	# ARP Modes, Rates, Octaves, Latch, Swing & Chord Modes
 	for i in range(SynthPresets.ARP_MODE_NAMES.size()):
 		var btn := Button.new()
 		btn.text = SynthPresets.ARP_MODE_NAMES[i]
 		btn.focus_mode = Control.FOCUS_NONE
-		if i == SynthPresets.ArpMode.CONVERGENT:
-			btn.tooltip_text = "Convergent Arp: Outside-In Alternating from Lowest & Highest Notes Toward Center"
-		elif i == SynthPresets.ArpMode.GENERATIVE:
-			btn.tooltip_text = "Intelligent Generative Arp: Evolves Chords & Voicings from Touch Velocity & Tilt"
+		match i:
+			SynthPresets.ArpMode.UP:
+				btn.tooltip_text = "Up Arp: Ascending Pitch Order Across Octave Span"
+			SynthPresets.ArpMode.DOWN:
+				btn.tooltip_text = "Down Arp: Descending Pitch Order Across Octave Span"
+			SynthPresets.ArpMode.UP_DOWN:
+				btn.tooltip_text = "Up-Down Arp: Ping-Pong Ascending Then Descending"
+			SynthPresets.ArpMode.RANDOM:
+				btn.tooltip_text = "Random Arp: Stochastic Note Selection from Active Chord/MIDI Pool"
+			SynthPresets.ArpMode.CONVERGENT:
+				btn.tooltip_text = "Convergent Arp: Outside-In Alternating from Lowest & Highest Notes Toward Center"
+			SynthPresets.ArpMode.CHORD_STAB:
+				btn.tooltip_text = "Chord Stab: Rhythmic Full-Chord Pulses Across Octave Span"
+			SynthPresets.ArpMode.GENERATIVE:
+				btn.tooltip_text = "Intelligent Generative Arp: Evolves Chords & Voicings from Touch Velocity & Tilt"
+			SynthPresets.ArpMode.DIVERGENT:
+				btn.tooltip_text = "Divergent Arp: Inside-Out Radiating from Center Notes Toward Outer Extremes"
+			SynthPresets.ArpMode.ORDER:
+				btn.tooltip_text = "As-Played Order: Arpeggiates Held MIDI Keyboard or Multi-Touch Notes in Press Order"
 		var idx := i
 		btn.pressed.connect(func() -> void:
 			_play_click()
@@ -1468,6 +1980,7 @@ func _build_dynamic_controls() -> void:
 		var btn := Button.new()
 		btn.text = SynthPresets.ARP_RATE_NAMES[i]
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.tooltip_text = "Arpeggiator Clock Division: %s" % SynthPresets.ARP_RATE_NAMES[i]
 		var idx := i
 		btn.pressed.connect(func() -> void:
 			_play_click()
@@ -1490,6 +2003,194 @@ func _build_dynamic_controls() -> void:
 		_arp_oct_box.add_child(btn)
 		_arp_oct_buttons.append(btn)
 
+	_arp_latch_btn.pressed.connect(func() -> void:
+		_play_click()
+		_synth.set_arp_latch(not _synth.arp_latch)
+		if _synth.arp_latch:
+			_synth.arp_enabled = true
+		_refresh_ui_state()
+	)
+
+	# Quick Key & Modality selectors directly inside ARP/CHORD rack
+	var arp_top_row := _arp_latch_btn.get_parent()
+	if arp_top_row != null:
+		_arp_key_option = OptionButton.new()
+		_arp_key_option.focus_mode = Control.FOCUS_NONE
+		_arp_key_option.custom_minimum_size = Vector2(72, 0)
+		_arp_key_option.fit_to_longest_item = false
+		_arp_key_option.tooltip_text = "Arpeggiator & Synth Master Key (C..B)"
+		for ki in range(SynthPresets.NOTE_NAMES.size()):
+			_arp_key_option.add_item("KEY:%s" % SynthPresets.NOTE_NAMES[ki], ki)
+		_arp_key_option.item_selected.connect(func(idx: int) -> void:
+			_play_click()
+			_synth.root_semitone = posmod(idx, 12)
+			_synth.refresh_voice_pitches()
+			_refresh_ui_state()
+		)
+		arp_top_row.add_child(_arp_key_option)
+
+		_arp_scale_option = OptionButton.new()
+		_arp_scale_option.focus_mode = Control.FOCUS_NONE
+		_arp_scale_option.custom_minimum_size = Vector2(102, 0)
+		_arp_scale_option.fit_to_longest_item = false
+		_arp_scale_option.tooltip_text = "Arpeggiator & Synth Modality / Scale"
+		for si in range(SynthPresets.SCALE_NAMES.size()):
+			_arp_scale_option.add_item(SynthPresets.SCALE_NAMES[si], si)
+		_arp_scale_option.item_selected.connect(func(idx: int) -> void:
+			_play_click()
+			_synth.scale_mode = clampi(idx, 0, SynthPresets.SCALE_NAMES.size() - 1)
+			_synth.refresh_voice_pitches()
+			_refresh_ui_state()
+		)
+		arp_top_row.add_child(_arp_scale_option)
+
+	# BPM-Locked Chord Memory & 8-Pad Multi-Trigger Strip inside ARP/CHORD rack
+	var cm_ctrl_row := HBoxContainer.new()
+	cm_ctrl_row.name = "ChordMemCtrlRow"
+	cm_ctrl_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cm_ctrl_row.add_theme_constant_override("separation", 4)
+	_page_arp.add_child(cm_ctrl_row)
+
+	_cm_enable_btn = Button.new()
+	_cm_enable_btn.text = "CHORD MEM"
+	_cm_enable_btn.focus_mode = Control.FOCUS_NONE
+	_cm_enable_btn.tooltip_text = "Enable 1-Touch Chord Memory on Synth Pads & MIDI IN (Feeds Arpeggiator & Sidechain)"
+	_cm_enable_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.enabled = not _chord_mem.enabled
+		if not _chord_mem.enabled:
+			_chord_mem.stop_all()
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_enable_btn)
+
+	_cm_learn_btn = Button.new()
+	_cm_learn_btn.text = "LEARN"
+	_cm_learn_btn.focus_mode = Control.FOCUS_NONE
+	_cm_learn_btn.tooltip_text = "Capture / Learn Held Synth or MIDI Notes into the Selected Chord Slot"
+	_cm_learn_btn.pressed.connect(func() -> void:
+		_play_click()
+		var cap := _chord_mem.capture_held_or_buffer(_chord_mem.selected_slot)
+		if bool(cap.get("ok", false)):
+			_show_status_toast("● CAPTURED SLOT %d: %s" % [_chord_mem.selected_slot + 1, str(cap.get("label", ""))], 2.2, Color(0.18, 1.0, 0.78))
+		else:
+			_chord_mem.learn_armed = not _chord_mem.learn_armed
+			if _chord_mem.learn_armed:
+				_show_status_toast("CHORD LEARN ARMED · HOLD 2+ NOTES ON SYNTH OR MIDI", 2.6, Color(1.0, 0.72, 0.22))
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_learn_btn)
+
+	_cm_auto_btn = Button.new()
+	_cm_auto_btn.text = "AUTO"
+	_cm_auto_btn.focus_mode = Control.FOCUS_NONE
+	_cm_auto_btn.tooltip_text = "Auto-Cycle Chord Memory Progression Locked to Master BPM"
+	_cm_auto_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.set_auto_cycle(not _chord_mem.auto_cycle)
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_auto_btn)
+
+	_cm_quant_btn = Button.new()
+	_cm_quant_btn.text = "Q:1-BAR"
+	_cm_quant_btn.focus_mode = Control.FOCUS_NONE
+	_cm_quant_btn.tooltip_text = "Cycle BPM Quantization (1-BAR / 1/2-BAR / 1-BEAT / FREE)"
+	_cm_quant_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.quantize_mode = (_chord_mem.quantize_mode + 1) % ChordMemoryEngine.QUANTIZE_NAMES.size()
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_quant_btn)
+
+	_cm_vl_btn = Button.new()
+	_cm_vl_btn.text = "VL"
+	_cm_vl_btn.focus_mode = Control.FOCUS_NONE
+	_cm_vl_btn.tooltip_text = "Toggle Smart Voice-Leading Smoothing Between Consecutive Chords"
+	_cm_vl_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.voice_leading = not _chord_mem.voice_leading
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_vl_btn)
+
+	_cm_bass_btn = Button.new()
+	_cm_bass_btn.text = "BASS"
+	_cm_bass_btn.focus_mode = Control.FOCUS_NONE
+	_cm_bass_btn.tooltip_text = "Toggle Sub-Octave Bass-Root Doubling"
+	_cm_bass_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.bass_double = not _chord_mem.bass_double
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_bass_btn)
+
+	_cm_inv_btn = Button.new()
+	_cm_inv_btn.text = "INV:0"
+	_cm_inv_btn.focus_mode = Control.FOCUS_NONE
+	_cm_inv_btn.tooltip_text = "Cycle Chord Voicing Inversion (0..3)"
+	_cm_inv_btn.pressed.connect(func() -> void:
+		_play_click()
+		_chord_mem.global_inversion = (_chord_mem.global_inversion + 1) % 4
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_inv_btn)
+
+	_cm_strum_btn = Button.new()
+	_cm_strum_btn.text = "STRUM:14ms"
+	_cm_strum_btn.focus_mode = Control.FOCUS_NONE
+	_cm_strum_btn.tooltip_text = "Cycle Chord Strum / Humanize Spread (0 / 14 / 28 / 48 ms)"
+	_cm_strum_btn.pressed.connect(func() -> void:
+		_play_click()
+		var cur_i := 0
+		for si in range(ChordMemoryEngine.STRUM_PRESETS_MS.size()):
+			if absf(ChordMemoryEngine.STRUM_PRESETS_MS[si] - _chord_mem.strum_ms) < 2.0:
+				cur_i = si
+				break
+		_chord_mem.strum_ms = ChordMemoryEngine.STRUM_PRESETS_MS[(cur_i + 1) % ChordMemoryEngine.STRUM_PRESETS_MS.size()]
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_strum_btn)
+
+	_cm_bank_option = OptionButton.new()
+	_cm_bank_option.focus_mode = Control.FOCUS_NONE
+	_cm_bank_option.custom_minimum_size = Vector2(118, 0)
+	_cm_bank_option.fit_to_longest_item = false
+	_cm_bank_option.tooltip_text = "Select Curated Chord Memory Bank (or Diatonic Key Auto-Chords)"
+	for bi in range(ChordMemoryEngine.BANK_NAMES.size()):
+		_cm_bank_option.add_item(ChordMemoryEngine.BANK_NAMES[bi], bi)
+	_cm_bank_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		_chord_mem.load_bank(idx, true)
+		_refresh_ui_state()
+	)
+	cm_ctrl_row.add_child(_cm_bank_option)
+
+	var cm_pads_row := HBoxContainer.new()
+	cm_pads_row.name = "ChordMemPadsRow"
+	cm_pads_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cm_pads_row.add_theme_constant_override("separation", 4)
+	_page_arp.add_child(cm_pads_row)
+
+	_cm_slot_buttons.clear()
+	for slot_i in range(ChordMemoryEngine.SLOT_COUNT):
+		var sbtn := Button.new()
+		sbtn.text = "%d:Cm9" % (slot_i + 1)
+		sbtn.focus_mode = Control.FOCUS_NONE
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.tooltip_text = "Tap to Trigger Chord Slot %d (BPM-Quantized; Right-Click to Select Only)" % (slot_i + 1)
+		var captured_i := slot_i
+		sbtn.pressed.connect(func() -> void:
+			_play_click()
+			if _chord_mem.active_slot == captured_i and not _chord_mem.auto_cycle and _chord_mem.queued_slot == -1:
+				_chord_mem.stop_all()
+			else:
+				_chord_mem.trigger_slot(captured_i, false, 0.86, "cm_pad")
+			_refresh_ui_state()
+		)
+		cm_pads_row.add_child(sbtn)
+		_cm_slot_buttons.append(sbtn)
+
 	for i in range(SynthPresets.CHORD_NAMES.size()):
 		var btn := Button.new()
 		btn.text = SynthPresets.CHORD_NAMES[i]
@@ -1503,10 +2204,46 @@ func _build_dynamic_controls() -> void:
 		_chord_box.add_child(btn)
 		_chord_buttons.append(btn)
 
-	# Arpeggiator Gate Length Slider (15% .. 98%)
+	# Arpeggiator Gate Length (15% .. 98%) & Sample-Accurate Swing (0% .. 35%) Sliders
 	_add_slider_control(_arp_gate_box, "arp_gate", "GATE", 0.15, 0.98, 0.01, _synth.arp_gate_length, func(v: float) -> void:
 		_synth.arp_gate_length = v
 		_set_slider_text("arp_gate", "%d%%" % int(round(v * 100.0)))
+	)
+	_add_slider_control(_arp_swing_box, "arp_swing", "SWING", 0.0, 0.35, 0.01, _synth.arp_swing, func(v: float) -> void:
+		_synth.arp_swing = v
+		_set_slider_text("arp_swing", "%d%%" % int(round(v * 100.0)))
+	)
+
+	# Step Sequencer Row 2: Clock Division (1/4..1/32 + Triplets), Gate, Swing & Live MIDI Sync Mode
+	for i in range(SynthPresets.ARP_RATE_NAMES.size()):
+		var btn := Button.new()
+		btn.text = SynthPresets.ARP_RATE_NAMES[i]
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.tooltip_text = "Step Sequencer Clock Division: %s" % SynthPresets.ARP_RATE_NAMES[i]
+		var idx := i
+		btn.pressed.connect(func() -> void:
+			_play_click()
+			_step_seq.set_clock_div(idx)
+			_refresh_ui_state()
+		)
+		_seq_rate_box.add_child(btn)
+		_seq_rate_buttons.append(btn)
+
+	_add_slider_control(_seq_gate_box, "seq_gate", "GATE", 0.15, 0.98, 0.01, _step_seq.gate_length, func(v: float) -> void:
+		_step_seq.set_gate_length(v)
+		_set_slider_text("seq_gate", "%d%%" % int(round(v * 100.0)))
+	)
+	_add_slider_control(_seq_swing_box, "seq_swing", "SWING", 0.0, 0.35, 0.01, _step_seq.swing, func(v: float) -> void:
+		_step_seq.set_swing(v)
+		if _step_seq.clock_div == SynthPresets.ArpRate.SIXTEENTH:
+			_beat.swing = v
+			_set_slider_val("swing", _beat.swing, "%d%%" % int(round(_beat.swing * 100.0)))
+		_set_slider_text("seq_swing", "%d%%" % int(round(v * 100.0)))
+	)
+	_seq_midi_mode_btn.pressed.connect(func() -> void:
+		_play_click()
+		_step_seq.cycle_midi_seq_mode()
+		_refresh_ui_state()
 	)
 
 	# Smart Chord Progression Generator (OFF, MAJOR, MINOR, JAZZ, CYBER, DREAM, COSMIC)
@@ -1637,6 +2374,11 @@ func _build_dynamic_controls() -> void:
 		_delay_preset_option.add_item(str(SynthPresets.DELAY_PRESETS[i]["name"]), i)
 	_delay_preset_option.select(1)
 
+	_bus_comp_preset_option.clear()
+	for i in range(SynthPresets.BUS_COMP_PRESETS.size()):
+		_bus_comp_preset_option.add_item(str(SynthPresets.BUS_COMP_PRESETS[i]["name"]), i)
+	_bus_comp_preset_option.select(1)
+
 	_master_preset_option.clear()
 	for i in range(SynthPresets.MASTER_OUT_PRESETS.size()):
 		_master_preset_option.add_item(str(SynthPresets.MASTER_OUT_PRESETS[i]["name"]), i)
@@ -1761,6 +2503,33 @@ func _build_dynamic_controls() -> void:
 			_refresh_ui_state()
 		else:
 			_set_slider_text("res_sweep_depth", "%d%%" % int(round(v * 100.0)))
+	)
+
+	# Master Bus Compressor Sliders: Threshold (-36..0 dB), Ratio (1.5..12:1), Attack (0.5..50 ms), Release (20..500 ms), Makeup (0..+18 dB)
+	_add_slider_control(_bus_comp_sliders_box, "comp_thresh", "THRESH", -36.0, 0.0, 0.5, _master_comp_threshold_db, func(v: float) -> void:
+		_master_comp_threshold_db = v
+		_sync_master_compressor()
+		_set_slider_text("comp_thresh", "%.1fdB" % v)
+	)
+	_add_slider_control(_bus_comp_sliders_box, "comp_ratio", "RATIO", 1.5, 12.0, 0.1, _master_comp_ratio, func(v: float) -> void:
+		_master_comp_ratio = v
+		_sync_master_compressor()
+		_set_slider_text("comp_ratio", "%.1f:1" % v)
+	)
+	_add_slider_control(_bus_comp_sliders_box, "comp_attack", "ATK", 0.5, 50.0, 0.5, _master_comp_attack_ms, func(v: float) -> void:
+		_master_comp_attack_ms = v
+		_sync_master_compressor()
+		_set_slider_text("comp_attack", "%.1fms" % v)
+	)
+	_add_slider_control(_bus_comp_sliders_box, "comp_release", "REL", 20.0, 500.0, 5.0, _master_comp_release_ms, func(v: float) -> void:
+		_master_comp_release_ms = v
+		_sync_master_compressor()
+		_set_slider_text("comp_release", "%dms" % int(round(v)))
+	)
+	_add_slider_control(_bus_comp_sliders_box, "comp_makeup", "MAKEUP", 0.0, 18.0, 0.5, _master_comp_makeup_db, func(v: float) -> void:
+		_master_comp_makeup_db = v
+		_sync_master_compressor()
+		_set_slider_text("comp_makeup", "%+.1fdB" % v)
 	)
 
 	# Master Output Rack Sliders: Tube Saturation Drive (0..100%), Input Gain (-12..+12 dB), Brickwall Ceiling (-6.0..-0.1 dB)
@@ -2002,6 +2771,52 @@ func _wire_signals() -> void:
 		_refresh_ui_state()
 	)
 
+	_xy_mode_axes_btn.pressed.connect(func() -> void:
+		_play_click()
+		_set_xy_submode(XyPerformancePad.PadMode.AXES)
+	)
+
+	_xy_mode_morph_btn.pressed.connect(func() -> void:
+		_play_click()
+		_set_xy_submode(XyPerformancePad.PadMode.PRESET_MORPH)
+	)
+
+	_morph_a_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		_morph_a_idx = clampi(idx, 0, maxi(_all_bank_presets.size() - 1, 0))
+		_sync_preset_morph_pair()
+		_refresh_ui_state()
+	)
+
+	_morph_b_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		_morph_b_idx = clampi(idx, 0, maxi(_all_bank_presets.size() - 1, 0))
+		_sync_preset_morph_pair()
+		_refresh_ui_state()
+	)
+
+	_morph_swap_btn.pressed.connect(func() -> void:
+		_play_click()
+		var tmp := _morph_a_idx
+		_morph_a_idx = _morph_b_idx
+		_morph_b_idx = tmp
+		_sync_preset_morph_pair()
+		_refresh_ui_state()
+	)
+
+	_morph_y_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		var tid := _morph_y_option.get_item_id(idx)
+		_xy_playfield.set_morph_y_target(tid)
+		_refresh_ui_state()
+	)
+
+	_morph_audition_btn.pressed.connect(func() -> void:
+		_play_click()
+		_synth.set_morph_audition(not _synth.is_morph_audition_active())
+		_refresh_ui_state()
+	)
+
 	_beat.playing_changed.connect(func(_is_playing: bool) -> void:
 		_refresh_ui_state()
 	)
@@ -2109,6 +2924,14 @@ func _wire_signals() -> void:
 		_play_click()
 		var next_mode := (_particle_swarm.swarm_mode + 1) % ParticleSwarmVisualizer.MODE_NAMES.size()
 		_particle_swarm.set_swarm_mode(next_mode)
+		_refresh_ui_state()
+	)
+
+	# Generative Particle Visualizer mode toggle (Nebula Swirl / Vortex Pulse / Starburst / Off)
+	_gen_particles_btn.pressed.connect(func() -> void:
+		_play_click()
+		var next_gen := (_gen_particles.gen_mode + 1) % GenerativeParticleVisualizer.MODE_NAMES.size()
+		_gen_particles.set_gen_mode(next_gen)
 		_refresh_ui_state()
 	)
 
@@ -2306,6 +3129,8 @@ func _wire_signals() -> void:
 	_arp_btn.pressed.connect(func() -> void:
 		_play_click()
 		_synth.arp_enabled = not _synth.arp_enabled
+		if not _synth.arp_enabled:
+			_synth.clear_arp_latch_voices()
 		_refresh_ui_state()
 	)
 
@@ -2357,6 +3182,75 @@ func _wire_signals() -> void:
 			_gyro.request_web_permission()
 		_gyro.recenter()
 		_xy_playfield.clear_all_pucks()
+	)
+
+	_mic_btn.pressed.connect(func() -> void:
+		_play_click()
+		var next_on := not _mic.enabled
+		_mic_target_bpm = 0.0
+		_mic_lock_announced = false
+		_mic.set_enabled(next_on)
+		if _mic.enabled:
+			_show_status_toast("● MIC LISTENING  ·  PLAY MUSIC OR SOUND TO SYNC KEY & BPM", 2.8, Color(0.18, 1.0, 0.78, 0.96))
+		else:
+			if _mic.status == MicAudioAnalyzer.Status.OFF:
+				_show_status_toast("MIC SYNC OFF", 1.5, Color(0.75, 0.88, 1.0, 0.85))
+		_refresh_ui_state()
+	)
+
+	_mic.state_changed.connect(func() -> void:
+		if not _mic.enabled:
+			_mic_target_bpm = 0.0
+		_refresh_ui_state()
+	)
+
+	_mic.permission_failed.connect(func(reason: String) -> void:
+		_mic_target_bpm = 0.0
+		_show_status_toast(reason, 3.4, Color(1.0, 0.62, 0.28, 0.98))
+		_refresh_ui_state()
+	)
+
+	_mic.bpm_locked.connect(func(new_bpm: float, _conf: float) -> void:
+		if _mic.auto_track:
+			_mic_target_bpm = clampf(new_bpm, 60.0, 180.0)
+			if not _mic_lock_announced:
+				_mic_lock_announced = true
+				_show_status_toast("● MIC CALIBRATED  ·  %s" % _mic.get_lock_badge_text(), 2.6, Color(0.18, 1.0, 0.78, 0.96))
+	)
+
+	_mic.key_locked.connect(func(root_semi: int, scale_m: int, _conf: float) -> void:
+		if not _mic.auto_track:
+			return
+		var changed := (_synth.root_semitone != root_semi) or (_synth.scale_mode != scale_m)
+		_synth.root_semitone = posmod(root_semi, 12)
+		_synth.scale_mode = clampi(scale_m, 0, SynthPresets.SCALE_NAMES.size() - 1)
+		_synth.refresh_voice_pitches()
+		if changed or not _mic_lock_announced:
+			_mic_lock_announced = true
+			_show_status_toast("● MIC CALIBRATED  ·  %s" % _mic.get_lock_badge_text(), 2.6, Color(0.18, 1.0, 0.78, 0.96))
+		_refresh_ui_state()
+	)
+
+	_ai_bridge_btn.pressed.connect(func() -> void:
+		_play_click()
+		if _llm_modal != null:
+			_llm_modal.open_modal(_accent_color)
+	)
+
+	_launch_sync_mem_btn.pressed.connect(func() -> void:
+		_play_click()
+		_launch_engine.sync_from_chord_memory(_chord_mem)
+		_show_status_toast("● SYNCED TOP 8 LAUNCH PADS FROM CHORD MEMORY (%s)" % ChordMemoryEngine.BANK_NAMES[_chord_mem.bank_index], 2.2, Color(0.18, 1.0, 0.78))
+		_refresh_ui_state()
+	)
+
+	_chord_mem.state_changed.connect(func() -> void:
+		_refresh_ui_state()
+	)
+
+	_chord_mem.slot_captured.connect(func(slot_i: int, lbl: String) -> void:
+		_show_status_toast("● CAPTURED CHORD SLOT %d: %s" % [slot_i + 1, lbl], 2.2, Color(0.18, 1.0, 0.78))
+		_refresh_ui_state()
 	)
 
 	_gyro_radar.recenter_requested.connect(func() -> void:
@@ -2515,10 +3409,16 @@ func _wire_signals() -> void:
 		_play_click()
 		var p: Dictionary = SynthPresets.ARP_MODULE_PRESETS[clampi(idx, 0, SynthPresets.ARP_MODULE_PRESETS.size() - 1)]
 		_synth.arp_enabled = bool(p["arp_on"])
+		if not _synth.arp_enabled:
+			_synth.clear_arp_latch_voices()
 		_synth.arp_mode = int(p["mode"])
 		_synth.arp_rate = int(p["rate"])
 		_synth.arp_octaves = int(p["oct"])
 		_synth.apply_arp_rhythm_preset(int(p["rhythm"]))
+		if p.has("swing"):
+			_synth.arp_swing = clampf(float(p["swing"]), 0.0, 0.35)
+		if p.has("gate"):
+			_synth.arp_gate_length = clampf(float(p["gate"]), 0.15, 0.98)
 		_synth.chord_mode = int(p["chord"])
 		_synth.set_chord_progression(int(p["prog"]))
 		_synth.set_smart_chord_enabled(bool(p["smart"]))
@@ -2590,6 +3490,26 @@ func _wire_signals() -> void:
 		_synth.res_sweep_enabled = bool(p["enabled"])
 		_synth.res_sweep_rate = float(p["rate"])
 		_synth.res_sweep_depth = float(p["depth"])
+		_refresh_ui_state()
+	)
+
+	_bus_comp_toggle_btn.pressed.connect(func() -> void:
+		_play_click()
+		_master_comp_enabled = not _master_comp_enabled
+		_sync_master_compressor()
+		_refresh_ui_state()
+	)
+
+	_bus_comp_preset_option.item_selected.connect(func(idx: int) -> void:
+		_play_click()
+		var p: Dictionary = SynthPresets.BUS_COMP_PRESETS[clampi(idx, 0, SynthPresets.BUS_COMP_PRESETS.size() - 1)]
+		_master_comp_enabled = bool(p["enabled"])
+		_master_comp_threshold_db = float(p["thresh_db"])
+		_master_comp_ratio = float(p["ratio"])
+		_master_comp_attack_ms = float(p["attack_ms"])
+		_master_comp_release_ms = float(p["release_ms"])
+		_master_comp_makeup_db = float(p["makeup_db"])
+		_sync_master_compressor()
 		_refresh_ui_state()
 	)
 
@@ -2853,6 +3773,35 @@ func _sync_master_spatial() -> void:
 		_spatial_pad.set_spatial_state(_spatial_x, _spatial_z, _stereo_width, _spatial_auto_pan, _accent_color)
 
 
+func _sync_master_compressor() -> void:
+	_master_comp_threshold_db = clampf(_master_comp_threshold_db, -36.0, 0.0)
+	_master_comp_ratio = clampf(_master_comp_ratio, 1.5, 12.0)
+	_master_comp_attack_ms = clampf(_master_comp_attack_ms, 0.5, 50.0)
+	_master_comp_release_ms = clampf(_master_comp_release_ms, 20.0, 500.0)
+	_master_comp_makeup_db = clampf(_master_comp_makeup_db, 0.0, 18.0)
+	if _master_bus_comp != null and _master_bus_comp_idx >= 0:
+		var en_i := 1 if _master_comp_enabled else 0
+		if en_i != _last_comp_bus_enabled:
+			_last_comp_bus_enabled = en_i
+			AudioServer.set_bus_effect_enabled(0, _master_bus_comp_idx, _master_comp_enabled)
+		if absf(_master_comp_threshold_db - _last_comp_thresh) > 0.01:
+			_last_comp_thresh = _master_comp_threshold_db
+			_master_bus_comp.threshold = _master_comp_threshold_db
+		if absf(_master_comp_ratio - _last_comp_ratio) > 0.01:
+			_last_comp_ratio = _master_comp_ratio
+			_master_bus_comp.ratio = _master_comp_ratio
+		if absf(_master_comp_attack_ms - _last_comp_attack) > 0.01:
+			_last_comp_attack = _master_comp_attack_ms
+			_master_bus_comp.attack_us = clampf(_master_comp_attack_ms * 1000.0, 500.0, 50000.0)
+		if absf(_master_comp_release_ms - _last_comp_release) > 0.05:
+			_last_comp_release = _master_comp_release_ms
+			_master_bus_comp.release_ms = _master_comp_release_ms
+		if absf(_master_comp_makeup_db - _last_comp_makeup) > 0.01:
+			_last_comp_makeup = _master_comp_makeup_db
+			_master_bus_comp.gain = _master_comp_makeup_db
+		_master_bus_comp.mix = 1.0
+
+
 func _sync_master_output() -> void:
 	_master_input_gain_db = clampf(_master_input_gain_db, -12.0, 12.0)
 	_master_tube_drive = clampf(_master_tube_drive, 0.0, 1.0)
@@ -2909,8 +3858,13 @@ func _set_xy_pad_mode(enabled: bool) -> void:
 			_playfield.set_harp_mode(false)
 		if _playfield.theremin_mode:
 			_playfield.set_theremin_mode(false)
+		_sync_preset_morph_pair()
+		if _xy_playfield.pad_mode == XyPerformancePad.PadMode.PRESET_MORPH:
+			_xy_playfield.set_pad_mode(XyPerformancePad.PadMode.PRESET_MORPH)
 	else:
 		_xy_playfield.release_non_latched_pointers()
+		_synth.set_morph_audition(false)
+		_synth.set_preset_morph(false, _xy_playfield.composite_x, _xy_playfield.composite_y, _xy_playfield.morph_y_target)
 	_xy_pad_mode = enabled
 	var is_synth := (_active_tab == ActiveTab.SYNTH)
 	_playfield.visible = is_synth and not _xy_pad_mode
@@ -2919,11 +3873,28 @@ func _set_xy_pad_mode(enabled: bool) -> void:
 	_update_playfield_offsets()
 
 
+func _set_xy_submode(mode: int) -> void:
+	var target_mode := clampi(mode, XyPerformancePad.PadMode.AXES, XyPerformancePad.PadMode.PRESET_MORPH)
+	if target_mode == XyPerformancePad.PadMode.PRESET_MORPH:
+		_sync_preset_morph_pair()
+	else:
+		_synth.set_morph_audition(false)
+	_xy_playfield.set_pad_mode(target_mode)
+	if not _xy_pad_mode:
+		_synth.set_preset_morph(false, _xy_playfield.composite_x, _xy_playfield.composite_y, _xy_playfield.morph_y_target)
+	_update_hint_text(false)
+	_refresh_ui_state()
+	_update_playfield_offsets()
+
+
 func _update_hint_text(reveal: bool = false) -> void:
 	var is_touch := DisplayServer.is_touchscreen_available() or OS.has_feature("web_android") or OS.has_feature("web_ios")
 	if _active_tab == ActiveTab.SYNTH:
 		if _xy_pad_mode:
-			_hint_label.text = "MULTI-TOUCH TO MORPH X & Y  ·  TAP LATCH TO LOCK NODES" if is_touch else "MULTI-TOUCH TO MORPH X & Y  ·  TOGGLE LATCH TO LOCK NODES  ·  A-K PLAYS NOTES"
+			if _xy_playfield.pad_mode == XyPerformancePad.PadMode.PRESET_MORPH:
+				_hint_label.text = "DRAG X TO MORPH STATE A <-> B  ·  Y = MACRO  ·  TAP AUDITION TO HEAR" if is_touch else "DRAG X TO MORPH STATE A <-> B  ·  Y = EXPRESSION MACRO  ·  AUDITION OR A-K KEYS PLAY"
+			else:
+				_hint_label.text = "MULTI-TOUCH TO MORPH X & Y  ·  TAP LATCH TO LOCK NODES" if is_touch else "MULTI-TOUCH TO MORPH X & Y  ·  TOGGLE LATCH TO LOCK NODES  ·  A-K PLAYS NOTES"
 		elif _playfield.theremin_mode:
 			if _air_theremin.enabled:
 				_hint_label.text = "AIR CAM ACTIVE  ·  WAVE HAND (X = PITCH · Y = VOLUME)  ·  HOVER FALLBACK IF NO CAM"
@@ -2963,6 +3934,7 @@ func _switch_tab(tab: int) -> void:
 			_air_theremin.set_enabled(false)
 		_playfield.release_non_drone_pointers()
 		_xy_playfield.release_non_latched_pointers()
+		_synth.set_morph_audition(false)
 	if not is_seq:
 		_seq_playfield.release_active_pointers()
 	if not is_launch:
@@ -2975,6 +3947,8 @@ func _switch_tab(tab: int) -> void:
 	_seq_playfield.visible = is_seq
 	_launch_playfield.visible = is_launch
 	_spectrum_viz.beat_mode = is_beat
+	if _spectrum_eq_bar != null:
+		_spectrum_eq_bar.beat_mode = is_beat
 	_synth_rack.visible = is_synth
 	_beat_rack.visible = is_beat
 	_seq_rack.visible = is_seq
@@ -3091,6 +4065,10 @@ func _sync_playfield_offsets_from_panels() -> void:
 	_seq_playfield.offset_bottom = -bot_h
 	_launch_playfield.offset_top = top_h
 	_launch_playfield.offset_bottom = -bot_h
+	if _tuner_panel != null:
+		_tuner_panel.set_top_clearance(top_h)
+	if _midi_panel != null:
+		_midi_panel.set_top_clearance(top_h)
 	if _hint_label != null:
 		var avail_h := get_viewport_rect().size.y - top_h - bot_h
 		if avail_h < 105.0:
@@ -3252,12 +4230,19 @@ func _sync_visual_palette() -> void:
 	_target_bg_tint = Color(1.0, 1.0, 1.0) if is_auto else pal.get("bg_tint", Color(1.0, 1.0, 1.0))
 
 	_spectrum_viz.set_palette(primary, secondary, tertiary, not is_auto)
+	if _spectrum_eq_bar != null:
+		_spectrum_eq_bar.set_palette(primary, secondary, tertiary, not is_auto)
 	_particle_swarm.set_palette(primary, secondary, tertiary)
-	_playfield.accent_color = _accent_color
+	_gen_particles.set_palette(primary, secondary, tertiary)
+	_playfield.set_palette(primary, secondary, tertiary, not is_auto)
 	_beat_playfield.accent_color = _accent_color
 	_xy_playfield.accent_color = _accent_color
 	_seq_playfield.accent_color = _accent_color
 	_launch_playfield.accent_color = _accent_color
+	if _tuner_panel != null:
+		_tuner_panel.set_palette(primary, secondary, tertiary)
+	if _midi_panel != null:
+		_midi_panel.set_palette(primary, secondary, tertiary)
 
 
 func _apply_color_palette(idx: int, play_sfx: bool) -> void:
@@ -3275,18 +4260,55 @@ func _rebuild_all_bank_presets() -> void:
 	for up in _user_presets:
 		_all_bank_presets.append(up)
 	_bank_preset_option.clear()
+	_morph_a_option.clear()
+	_morph_b_option.clear()
 	for i in range(_all_bank_presets.size()):
 		var sb_entry: Dictionary = _all_bank_presets[i]
 		var cat := str(sb_entry.get("category", "PATCH"))
 		var nm := str(sb_entry.get("name", "Patch"))
 		var prefix := "★ " if bool(sb_entry.get("is_user", false)) else ""
-		_bank_preset_option.add_item("%s[%s] %s" % [prefix, cat, nm], i)
+		var label := "%s[%s] %s" % [prefix, cat, nm]
+		_bank_preset_option.add_item(label, i)
+		_morph_a_option.add_item(label, i)
+		_morph_b_option.add_item(label, i)
 	if _active_bank_idx >= 0 and _active_bank_idx < _all_bank_presets.size():
 		_bank_preset_option.select(_active_bank_idx)
 	elif _all_bank_presets.size() > 0:
 		_bank_preset_option.select(0)
+	if _all_bank_presets.size() > 0:
+		_morph_a_idx = clampi(_morph_a_idx, 0, _all_bank_presets.size() - 1)
+		_morph_b_idx = clampi(_morph_b_idx, 0, _all_bank_presets.size() - 1)
+		_morph_a_option.select(_morph_a_idx)
+		_morph_b_option.select(_morph_b_idx)
+		_sync_preset_morph_pair()
 	if _preset_browser != null:
 		_preset_browser.update_bank(_all_bank_presets, _active_bank_idx, _accent_color, _favorite_ids)
+
+
+func _sync_preset_morph_pair() -> void:
+	if _all_bank_presets.is_empty():
+		return
+	_morph_a_idx = clampi(_morph_a_idx, 0, _all_bank_presets.size() - 1)
+	_morph_b_idx = clampi(_morph_b_idx, 0, _all_bank_presets.size() - 1)
+	var pa: Dictionary = _all_bank_presets[_morph_a_idx]
+	var pb: Dictionary = _all_bank_presets[_morph_b_idx]
+	_synth.set_preset_morph_states(pa, pb)
+	var col_a: Color = pa.get("accent", PresetBankData.get_category_color(str(pa.get("category", "LEAD"))))
+	var col_b: Color = pb.get("accent", PresetBankData.get_category_color(str(pb.get("category", "PAD"))))
+	_xy_playfield.set_morph_presets_meta(
+		str(pa.get("name", "Preset A")),
+		str(pa.get("category", "PATCH")),
+		col_a,
+		str(pb.get("name", "Preset B")),
+		str(pb.get("category", "PATCH")),
+		col_b
+	)
+	_morph_a_lbl.add_theme_color_override("font_color", _xy_playfield.morph_preset_a_color)
+	_morph_b_lbl.add_theme_color_override("font_color", _xy_playfield.morph_preset_b_color)
+	if _morph_a_option.item_count > _morph_a_idx and _morph_a_option.selected != _morph_a_idx:
+		_morph_a_option.select(_morph_a_idx)
+	if _morph_b_option.item_count > _morph_b_idx and _morph_b_option.selected != _morph_b_idx:
+		_morph_b_option.select(_morph_b_idx)
 
 
 func _on_toggle_favorite_preset(preset_id: String) -> void:
@@ -3463,6 +4485,10 @@ func _refresh_ui_state() -> void:
 	_swarm_btn.text = "SWARM: %s" % swarm_mode_name
 	_set_pill_active(_swarm_btn, _particle_swarm.swarm_mode != ParticleSwarmVisualizer.SwarmMode.OFF, active_sb)
 
+	var gen_mode_name: String = GenerativeParticleVisualizer.MODE_NAMES[clampi(_gen_particles.gen_mode, 0, GenerativeParticleVisualizer.MODE_NAMES.size() - 1)]
+	_gen_particles_btn.text = "GEN: %s" % gen_mode_name
+	_set_pill_active(_gen_particles_btn, _gen_particles.gen_mode != GenerativeParticleVisualizer.GenMode.OFF, magenta_sb)
+
 	var viz_mode_name: String = SpectrumVisualizer.VIZ_MODE_NAMES[clampi(_spectrum_viz.viz_mode, 0, SpectrumVisualizer.VIZ_MODE_NAMES.size() - 1)]
 	_viz_mode_btn.text = "VIZ: %s" % viz_mode_name
 	_set_pill_active(_viz_mode_btn, _spectrum_viz.viz_mode != SpectrumVisualizer.VizMode.SPECTRUM, theremin_sb)
@@ -3569,19 +4595,31 @@ func _refresh_ui_state() -> void:
 
 	for i in range(_wave_buttons.size()):
 		_set_pill_active(_wave_buttons[i], i == _synth.waveform, active_sb)
-	for i in range(_scale_buttons.size()):
-		_set_pill_active(_scale_buttons[i], i == _synth.scale_mode, active_sb)
+	var cur_key_i := posmod(_synth.root_semitone, 12)
+	var cur_scale_i := clampi(_synth.scale_mode, 0, SynthPresets.SCALE_NAMES.size() - 1)
+	if _key_option != null and _key_option.selected != cur_key_i:
+		_key_option.select(cur_key_i)
+	if _scale_option != null and _scale_option.selected != cur_scale_i:
+		_scale_option.select(cur_scale_i)
+	if _arp_key_option != null and _arp_key_option.selected != cur_key_i:
+		_arp_key_option.select(cur_key_i)
+	if _arp_scale_option != null and _arp_scale_option.selected != cur_scale_i:
+		_arp_scale_option.select(cur_scale_i)
 	_scale_box.modulate.a = 0.42 if _playfield.theremin_mode else 1.0
+	_set_pill_active(_ai_bridge_btn, _llm_modal != null and _llm_modal.visible, harp_sb)
 	for i in range(_filter_buttons.size()):
 		var mode_id := int(_filter_buttons[i].get_meta("filter_mode", i))
 		_set_pill_active(_filter_buttons[i], mode_id == _synth.filter_mode, active_sb)
 	for i in range(_arp_mode_buttons.size()):
-		var arp_sb := harp_sb if i == SynthPresets.ArpMode.GENERATIVE else (theremin_sb if i == SynthPresets.ArpMode.CONVERGENT else violet_sb)
+		var arp_sb := harp_sb if i == SynthPresets.ArpMode.GENERATIVE else (theremin_sb if (i == SynthPresets.ArpMode.CONVERGENT or i == SynthPresets.ArpMode.DIVERGENT) else (amber_sb if i == SynthPresets.ArpMode.ORDER else violet_sb))
 		_set_pill_active(_arp_mode_buttons[i], i == _synth.arp_mode, arp_sb)
 	for i in range(_arp_rate_buttons.size()):
 		_set_pill_active(_arp_rate_buttons[i], i == _synth.arp_rate, active_sb)
 	for i in range(_arp_oct_buttons.size()):
 		_set_pill_active(_arp_oct_buttons[i], (i + 1) == _synth.arp_octaves, active_sb)
+	var latch_holding := _synth.has_arp_latch_voices()
+	_arp_latch_btn.text = "LATCH ON" if _synth.arp_latch else "LATCH"
+	_set_pill_active(_arp_latch_btn, _synth.arp_latch, harp_sb if latch_holding else amber_sb)
 	_arp_len_btn.text = "%dS" % _synth.arp_rhythm_length
 	_set_pill_active(_arp_len_btn, _synth.arp_rhythm_length >= 16, active_sb)
 	_arp_rhythm_preset_btn.text = _synth.get_arp_rhythm_preset_name()
@@ -3598,6 +4636,39 @@ func _refresh_ui_state() -> void:
 	_prog_step_mode_btn.text = "SYNC: TOUCH" if _synth.prog_step_mode == 1 else "SYNC: BAR"
 	_set_pill_active(_prog_step_mode_btn, smart_on and _synth.prog_step_mode == 1, theremin_sb)
 	_set_pill_active(_prog_gen_btn, smart_on, amber_sb)
+
+	# BPM-Locked Chord Memory Strip state
+	if _cm_enable_btn != null and _chord_mem != null:
+		_cm_enable_btn.text = "CHORD MEM ON" if _chord_mem.enabled else "CHORD MEM"
+		_set_pill_active(_cm_enable_btn, _chord_mem.enabled, harp_sb)
+		_cm_learn_btn.text = "● LEARN..." if _chord_mem.learn_armed else "LEARN"
+		_set_pill_active(_cm_learn_btn, _chord_mem.learn_armed, amber_sb)
+		_cm_auto_btn.text = "● AUTO" if _chord_mem.auto_cycle else "AUTO"
+		_set_pill_active(_cm_auto_btn, _chord_mem.auto_cycle, lime_sb)
+		_cm_quant_btn.text = "Q:%s" % ChordMemoryEngine.QUANTIZE_NAMES[clampi(_chord_mem.quantize_mode, 0, ChordMemoryEngine.QUANTIZE_NAMES.size() - 1)]
+		_set_pill_active(_cm_quant_btn, _chord_mem.quantize_mode != ChordMemoryEngine.QuantizeMode.FREE, active_sb)
+		_set_pill_active(_cm_vl_btn, _chord_mem.voice_leading, theremin_sb)
+		_set_pill_active(_cm_bass_btn, _chord_mem.bass_double, violet_sb)
+		_cm_inv_btn.text = "INV:%d" % _chord_mem.global_inversion
+		_set_pill_active(_cm_inv_btn, _chord_mem.global_inversion > 0, magenta_sb)
+		_cm_strum_btn.text = "STR:%dms" % int(round(_chord_mem.strum_ms))
+		_set_pill_active(_cm_strum_btn, _chord_mem.strum_ms > 1.0, active_sb)
+		if _cm_bank_option != null and _cm_bank_option.selected != _chord_mem.bank_index:
+			_cm_bank_option.select(_chord_mem.bank_index)
+		for si in range(_cm_slot_buttons.size()):
+			var sb_btn := _cm_slot_buttons[si]
+			sb_btn.text = "%d:%s" % [si + 1, _chord_mem.get_slot_display_label(si)]
+			var is_act := (si == _chord_mem.active_slot)
+			var is_q := (si == _chord_mem.queued_slot)
+			var is_sel_slot := (si == _chord_mem.selected_slot)
+			var slot_sb := harp_sb if is_act else (amber_sb if is_q else active_sb)
+			_set_pill_active(sb_btn, is_act or is_q or is_sel_slot, slot_sb)
+
+	if _mic_track_btn != null:
+		_mic_track_btn.text = "TRACK" if _mic.auto_track else "LOCK"
+		_set_pill_active(_mic_track_btn, _mic.auto_track, harp_sb)
+	if _mic_apply_btn != null:
+		_set_pill_active(_mic_apply_btn, _mic.detected_bpm > 0.0 or _mic.detected_root >= 0, active_sb)
 
 	# Beat Patterns, Kit, Fill & Roll buttons
 	for i in range(_beat_pattern_buttons.size()):
@@ -3620,6 +4691,10 @@ func _refresh_ui_state() -> void:
 	_seq_synth_mute_btn.text = "MELODY OFF" if _step_seq.synth_muted else "MELODY ON"
 	_set_pill_active(_seq_beat_mute_btn, not _step_seq.beat_muted, magenta_sb)
 	_seq_beat_mute_btn.text = "BEATS OFF" if _step_seq.beat_muted else "BEATS ON"
+	for i in range(_seq_rate_buttons.size()):
+		_set_pill_active(_seq_rate_buttons[i], i == _step_seq.clock_div, active_sb)
+	_seq_midi_mode_btn.text = _step_seq.get_midi_seq_mode_label()
+	_set_pill_active(_seq_midi_mode_btn, _step_seq.midi_seq_mode != StepSequencer.MidiSeqMode.RECORD_ONLY, harp_sb if _step_seq.midi_seq_mode == StepSequencer.MidiSeqMode.TRIGGER_TRANSPOSE else theremin_sb)
 	var has_seq := _step_seq.has_any_data()
 	var has_live_stems := _stem_exporter.has_live_audio()
 	_set_pill_active(_seq_export_midi_btn, has_seq or _seq_export_flash_timer > 0.0, harp_sb)
@@ -3649,14 +4724,44 @@ func _refresh_ui_state() -> void:
 	else:
 		_air_cam_btn.text = "CAM..."
 	_set_pill_active(_xy_pad_btn, _xy_pad_mode, magenta_sb)
+	var is_pm := (_xy_playfield.pad_mode == XyPerformancePad.PadMode.PRESET_MORPH)
+	_set_pill_active(_xy_mode_axes_btn, not is_pm, active_sb)
+	_set_pill_active(_xy_mode_morph_btn, is_pm, magenta_sb)
+	_x_axis_lbl.visible = not is_pm
+	_x_axis_option.visible = not is_pm
+	_x_val_label.visible = not is_pm
+	_swap_axes_btn.visible = not is_pm
+	_y_axis_lbl.visible = not is_pm
+	_y_axis_option.visible = not is_pm
+	_y_val_label.visible = not is_pm
+	_morph_a_lbl.visible = is_pm
+	_morph_a_option.visible = is_pm
+	_morph_swap_btn.visible = is_pm
+	_morph_b_lbl.visible = is_pm
+	_morph_b_option.visible = is_pm
+	_morph_pct_label.visible = is_pm
+	_morph_y_lbl.visible = is_pm
+	_morph_y_option.visible = is_pm
+	_morph_audition_btn.visible = is_pm
+	var aud_on := _synth.is_morph_audition_active()
+	_set_pill_active(_morph_audition_btn, aud_on, lime_sb)
+	_morph_audition_btn.text = "● PLAY" if aud_on else "AUDITION"
 	_set_pill_active(_xy_latch_btn, _xy_playfield.latch_enabled, amber_sb)
 	_xy_latch_btn.text = "HOLD ON" if _xy_playfield.latch_enabled else "LATCH"
+	_xy_clear_btn.text = "CENTER" if is_pm else "CLEAR"
 	var x_idx := _x_axis_option.get_item_index(_xy_playfield.x_param)
 	if x_idx >= 0 and _x_axis_option.selected != x_idx:
 		_x_axis_option.select(x_idx)
 	var y_idx := _y_axis_option.get_item_index(_xy_playfield.y_param)
 	if y_idx >= 0 and _y_axis_option.selected != y_idx:
 		_y_axis_option.select(y_idx)
+	var my_idx := _morph_y_option.get_item_index(_xy_playfield.morph_y_target)
+	if my_idx >= 0 and _morph_y_option.selected != my_idx:
+		_morph_y_option.select(my_idx)
+	if _morph_a_option.item_count > _morph_a_idx and _morph_a_option.selected != _morph_a_idx:
+		_morph_a_option.select(_morph_a_idx)
+	if _morph_b_option.item_count > _morph_b_idx and _morph_b_option.selected != _morph_b_idx:
+		_morph_b_option.select(_morph_b_idx)
 	_set_pill_active(_beat_btn, _beat.playing, lime_sb)
 	_set_pill_active(_beat_play_btn, _beat.playing, lime_sb)
 	_beat_play_btn.text = "STOP BEAT" if _beat.playing else "PLAY BEAT"
@@ -3665,6 +4770,38 @@ func _refresh_ui_state() -> void:
 	_set_pill_active(_drone_btn, _synth.drone_hold, magenta_sb)
 	_set_pill_active(_hover_btn, _playfield.hover_play_enabled, active_sb)
 	_set_pill_active(_gyro_btn, _gyro.enabled, active_sb)
+	var mic_sb := harp_sb if _mic.is_locked() else (amber_sb if _mic.status == MicAudioAnalyzer.Status.REQUESTING else theremin_sb)
+	_set_pill_active(_mic_btn, _mic.enabled, mic_sb)
+	if not _mic.enabled:
+		_mic_btn.text = "MIC"
+		_mic_btn.tooltip_text = "Toggle Live Microphone Sync (Auto-Detect Key, Scale & BPM)"
+	elif _mic.status == MicAudioAnalyzer.Status.REQUESTING:
+		_mic_btn.text = "MIC..."
+		_mic_btn.tooltip_text = "Requesting Microphone Permission..."
+	else:
+		_mic_btn.text = "● MIC"
+		_mic_btn.tooltip_text = "Live Mic Sync Active (%s) · Click to Stop" % _mic.get_lock_badge_text()
+	_last_mic_btn_txt = _mic_btn.text
+	if _mic_status_pill != null:
+		_mic_status_pill.visible = _mic.enabled
+		if _mic.enabled and _mic_status_lbl != null:
+			var badge_txt := _mic.get_lock_badge_text()
+			_mic_status_lbl.text = badge_txt
+			_last_mic_badge_txt = badge_txt
+	var midi_conn := _midi_in.is_connected_any()
+	var midi_open := _midi_panel != null and _midi_panel.is_open()
+	var midi_flash := _midi_in.activity_flash > 0.08
+	var midi_sb := harp_sb if (midi_conn or midi_flash) else theremin_sb
+	if midi_flash:
+		midi_sb = _make_active_pill_style(Color(0.32, 1.0, 0.84))
+	_set_pill_active(_midi_in_btn, midi_conn or midi_open or midi_flash, midi_sb)
+	if midi_conn:
+		var dc := _midi_in.get_device_count()
+		_midi_in_btn.text = "● MIDI" if dc == 1 else "● MIDI (%d)" % dc
+		_midi_in_btn.tooltip_text = "MIDI Connected (%s) · Click to Configure (F7)" % _midi_in.get_selected_device_name()
+	else:
+		_midi_in_btn.text = "MIDI IN"
+		_midi_in_btn.tooltip_text = "External Hardware MIDI Input (%s) · Click to Configure (F7)" % _midi_in.get_status_badge_text()
 	_ui_size_btn.text = UI_SIZE_LABELS[clampi(_ui_size_tier, 0, UI_SIZE_LABELS.size() - 1)]
 	_set_pill_active(_ui_size_btn, _ui_size_tier > 0, theremin_sb)
 	_set_pill_active(_vinyl_btn, _synth.vinyl_enabled, amber_sb)
@@ -3675,6 +4812,8 @@ func _refresh_ui_state() -> void:
 	_set_pill_active(_spatial_auto_btn, _spatial_auto_pan, magenta_sb)
 	var cur_sp_p: Dictionary = SynthPresets.SPATIAL_PRESETS[clampi(_spatial_preset_idx, 0, SynthPresets.SPATIAL_PRESETS.size() - 1)]
 	_spatial_preset_btn.text = str(cur_sp_p["name"])
+	_set_pill_active(_bus_comp_toggle_btn, _master_comp_enabled, theremin_sb)
+	_bus_comp_toggle_btn.text = "COMP ON" if _master_comp_enabled else "COMP OFF"
 	_set_pill_active(_limiter_toggle_btn, _master_limiter_enabled, harp_sb)
 	_limiter_toggle_btn.text = "LIMITER ON" if _master_limiter_enabled else "LIMITER OFF"
 	_set_pill_active(_res_sweep_toggle_btn, _synth.res_sweep_enabled, harp_sb)
@@ -3725,6 +4864,9 @@ func _refresh_ui_state() -> void:
 
 func _sync_all_sliders() -> void:
 	_set_slider_val("arp_gate", _synth.arp_gate_length, "%d%%" % int(round(_synth.arp_gate_length * 100.0)))
+	_set_slider_val("arp_swing", _synth.arp_swing, "%d%%" % int(round(_synth.arp_swing * 100.0)))
+	_set_slider_val("seq_gate", _step_seq.gate_length, "%d%%" % int(round(_step_seq.gate_length * 100.0)))
+	_set_slider_val("seq_swing", _step_seq.swing, "%d%%" % int(round(_step_seq.swing * 100.0)))
 	_set_slider_val("sub", _synth.sub_level, "%d%%" % int(round(_synth.sub_level * 100.0)))
 	_set_slider_val("detune", _synth.detune, "%d%%" % int(round(_synth.detune * 100.0)))
 	_set_slider_val("cutoff", _synth.filter_cutoff, "%d%%" % int(round(_synth.filter_cutoff * 100.0)))
@@ -3777,6 +4919,11 @@ func _sync_all_sliders() -> void:
 	var sw_hz := clampf(_synth.res_sweep_rate, 0.08, 8.0)
 	_set_slider_val("res_sweep_rate", _res_sweep_hz_to_norm(sw_hz), "%.2fHz" % sw_hz if sw_hz < 1.0 else "%.1fHz" % sw_hz)
 	_set_slider_val("res_sweep_depth", _synth.res_sweep_depth, "%d%%" % int(round(_synth.res_sweep_depth * 100.0)))
+	_set_slider_val("comp_thresh", _master_comp_threshold_db, "%.1fdB" % _master_comp_threshold_db)
+	_set_slider_val("comp_ratio", _master_comp_ratio, "%.1f:1" % _master_comp_ratio)
+	_set_slider_val("comp_attack", _master_comp_attack_ms, "%.1fms" % _master_comp_attack_ms)
+	_set_slider_val("comp_release", _master_comp_release_ms, "%dms" % int(round(_master_comp_release_ms)))
+	_set_slider_val("comp_makeup", _master_comp_makeup_db, "%+.1fdB" % _master_comp_makeup_db)
 	_set_slider_val("tube_drive", _master_tube_drive, "%d%%" % int(round(_master_tube_drive * 100.0)))
 	_set_slider_val("in_gain", _master_input_gain_db, "%+.1fdB" % _master_input_gain_db)
 	_set_slider_val("ceiling", _master_ceiling_db, "%.1fdB" % _master_ceiling_db)
@@ -3956,10 +5103,26 @@ func _input(event: InputEvent) -> void:
 
 	# Keyboard drum triggers when on BEAT PAD tab (1-6 = Kick, Snare, Clap, Hat, Rim, Perc; Tab = switch view)
 	if event is InputEventKey:
-		if get_viewport().gui_get_focus_owner() is LineEdit:
+		# Typing into a text field (AI prompt, JSON editor, labels) is not playing.
+		var focus_owner := get_viewport().gui_get_focus_owner()
+		if focus_owner is LineEdit or focus_owner is TextEdit:
 			return
 		var ke := event as InputEventKey
 		if ke.pressed and not ke.echo:
+			if ke.keycode == KEY_F7:
+				_play_click()
+				if _midi_panel != null:
+					_midi_panel.toggle_open()
+				_refresh_ui_state()
+				get_viewport().set_input_as_handled()
+				return
+			if ke.keycode == KEY_F8:
+				_play_click()
+				if _tuner_panel != null:
+					_tuner_panel.toggle_open()
+					_tuner.set_panel_open(_tuner_panel.is_open())
+				get_viewport().set_input_as_handled()
+				return
 			if ke.keycode == KEY_F9 or (ke.ctrl_pressed and ke.keycode == KEY_R):
 				_handle_midi_rec_toggle()
 				get_viewport().set_input_as_handled()
@@ -4036,9 +5199,22 @@ func _process(delta: float) -> void:
 	if _bg_rect != null:
 		_bg_rect.self_modulate = _bg_rect.self_modulate.lerp(_target_bg_tint, clampf(delta * 5.5, 0.0, 1.0))
 
-	# Route GyroController -> SynthEngine & BeatEngine
+	# Route GyroController + subtle Live Mic brightness -> SynthEngine & BeatEngine
 	_synth.mod_pitch_bend = _gyro.tilt_x * 2.5
-	_synth.mod_filter_offset = _gyro.tilt_y * 0.42
+	var mic_flt_nudge := _mic.filter_brightness_offset if _mic.is_listening() else 0.0
+	_synth.mod_filter_offset = clampf(_gyro.tilt_y * 0.42 + mic_flt_nudge, -0.5, 0.5)
+	if _mic.enabled and _mic_target_bpm >= 60.0 and _focus_active_slider_key != "bpm":
+		var bpm_diff := _mic_target_bpm - _beat.bpm
+		if absf(bpm_diff) > 0.15:
+			var next_bpm := lerpf(_beat.bpm, _mic_target_bpm, clampf(delta * 2.6, 0.0, 1.0))
+			if absf(_mic_target_bpm - next_bpm) < 0.25:
+				next_bpm = _mic_target_bpm
+			var prev_round := int(round(_beat.bpm))
+			_beat.set_bpm(next_bpm)
+			var cur_round := int(round(_beat.bpm))
+			if cur_round != prev_round:
+				_set_slider_val("bpm", _beat.bpm, "%d" % cur_round)
+				_top_bpm_label.text = "%d BPM" % cur_round
 	_synth.mod_echo_offset = _gyro.tilt_y * 0.28
 	if _gyro.enabled and _gyro_fx_warp:
 		# Pitch axis (tilt_y) warps stereo delay feedback (-24%..+34%, safely capped at 84% in SynthEngine)
@@ -4117,14 +5293,22 @@ func _process(delta: float) -> void:
 		if p_txt != _last_xy_puck_txt:
 			_last_xy_puck_txt = p_txt
 			_puck_count_label.text = p_txt
-		var x_txt := XyPerformancePad.format_param_value(_xy_playfield.x_param, _xy_playfield.composite_x) if _xy_playfield.morph_weight > 0.02 else "IDLE"
-		var y_txt := XyPerformancePad.format_param_value(_xy_playfield.y_param, _xy_playfield.composite_y) if _xy_playfield.morph_weight > 0.02 else "IDLE"
-		if x_txt != _last_xy_x_txt:
-			_last_xy_x_txt = x_txt
-			_x_val_label.text = x_txt
-		if y_txt != _last_xy_y_txt:
-			_last_xy_y_txt = y_txt
-			_y_val_label.text = y_txt
+		if _xy_playfield.pad_mode == XyPerformancePad.PadMode.PRESET_MORPH:
+			var pct_b := int(round(_xy_playfield.composite_x * 100.0))
+			var pct_a := 100 - pct_b
+			var m_txt := "A %d%% · B %d%%" % [pct_a, pct_b]
+			if m_txt != _last_xy_morph_pct_txt:
+				_last_xy_morph_pct_txt = m_txt
+				_morph_pct_label.text = m_txt
+		else:
+			var x_txt := XyPerformancePad.format_param_value(_xy_playfield.x_param, _xy_playfield.composite_x) if _xy_playfield.morph_weight > 0.02 else "IDLE"
+			var y_txt := XyPerformancePad.format_param_value(_xy_playfield.y_param, _xy_playfield.composite_y) if _xy_playfield.morph_weight > 0.02 else "IDLE"
+			if x_txt != _last_xy_x_txt:
+				_last_xy_x_txt = x_txt
+				_x_val_label.text = x_txt
+			if y_txt != _last_xy_y_txt:
+				_last_xy_y_txt = y_txt
+				_y_val_label.text = y_txt
 
 	# Real-time Master Sidechain, Res Sweep LFO & Brickwall Limiter meters (only when FX/SPACE rack is visible!)
 	if _synth_rack.visible and _rack_expanded and _page_fx.visible:
@@ -4171,6 +5355,60 @@ func _process(delta: float) -> void:
 				_sidechain_gr_label.add_theme_color_override("font_color", gr_col)
 			else:
 				_sidechain_gr_label.add_theme_color_override("font_color", Color(0.72, 0.84, 0.96, 0.78))
+
+		if _master_comp_meter != null:
+			# Measure combined pre-Master-Bus-Compressor input peak from Synth + Beat buses
+			var pre_lin := 0.0
+			if _synth_bus_idx >= 0:
+				var s_db := maxf(
+					AudioServer.get_bus_peak_volume_left_db(_synth_bus_idx, 0),
+					AudioServer.get_bus_peak_volume_right_db(_synth_bus_idx, 0)
+				)
+				if s_db > -100.0:
+					pre_lin += db_to_linear(s_db)
+			if _beat_bus_idx >= 0:
+				var b_db := maxf(
+					AudioServer.get_bus_peak_volume_left_db(_beat_bus_idx, 0),
+					AudioServer.get_bus_peak_volume_right_db(_beat_bus_idx, 0)
+				)
+				if b_db > -100.0:
+					pre_lin += db_to_linear(b_db)
+			# Fallback to engine output peaks when AudioServer bus meters are idle (e.g. headless)
+			var eng_sum_lin := _synth.output_peak_lin * 0.75 + _beat.output_peak_lin * 0.71
+			pre_lin = maxf(pre_lin, eng_sum_lin)
+			var in_db := 20.0 * log(maxf(pre_lin, 0.0001)) / log(10.0)
+			var atk_sec := maxf(_master_comp_attack_ms * 0.001, 0.0005)
+			var rel_sec := maxf(_master_comp_release_ms * 0.001, 0.020)
+			var dt_c := minf(delta, 0.05)
+			var env_coeff := 1.0 - exp(-dt_c / (atk_sec if in_db > _comp_env_db else rel_sec))
+			_comp_env_db += (in_db - _comp_env_db) * clampf(env_coeff, 0.02, 1.0)
+
+			var target_gr_db := 0.0
+			if _master_comp_enabled:
+				var knee_w := 3.0
+				var diff_db := _comp_env_db - _master_comp_threshold_db
+				var slope := 1.0 - (1.0 / maxf(_master_comp_ratio, 1.0))
+				if diff_db > knee_w * 0.5:
+					target_gr_db = -diff_db * slope
+				elif diff_db > -knee_w * 0.5:
+					var x := diff_db + knee_w * 0.5
+					target_gr_db = -slope * (x * x) / (2.0 * knee_w)
+			var gr_coeff := 1.0 - exp(-dt_c / (atk_sec if target_gr_db < _comp_gr_db_live else rel_sec))
+			_comp_gr_db_live += (target_gr_db - _comp_gr_db_live) * clampf(gr_coeff, 0.05, 1.0)
+			if not _master_comp_enabled or absf(_comp_gr_db_live) < 0.02:
+				_comp_gr_db_live = 0.0
+			var comp_gr_norm := clampf(-_comp_gr_db_live / 18.0, 0.0, 1.0)
+			var comp_in_norm := clampf((_comp_env_db + 48.0) / 48.0, 0.0, 1.0)
+			_master_comp_meter.update_meter(
+				comp_gr_norm,
+				_comp_gr_db_live,
+				comp_in_norm,
+				_master_comp_threshold_db,
+				_master_comp_ratio,
+				_master_comp_makeup_db,
+				_master_comp_enabled,
+				delta
+			)
 
 		if _master_limiter_meter != null:
 			var eng_gr_db := minf(_synth.limiter_gr_db, _beat.limiter_gr_db)
@@ -4227,6 +5465,8 @@ func _process(delta: float) -> void:
 		idle_str = "HARP %d BPM" % int(round(_beat.bpm)) if _beat.playing else "LASER HARP"
 	elif _synth.is_smart_chord_active() and not _synth.prog_chord_label.is_empty():
 		idle_str = "CHORD · %s" % _synth.prog_chord_label
+	elif _mic.enabled and _mic.is_locked():
+		idle_str = "MIC · %s" % _mic.get_lock_badge_text()
 	elif _beat.playing:
 		idle_str = "%s %d BPM" % [_beat.get_pattern_name(), int(round(_beat.bpm))]
 	else:
@@ -4237,19 +5477,60 @@ func _process(delta: float) -> void:
 		var mb_secs := int(floor(_midi_rec.elapsed_seconds))
 		midi_badge = "●%d:%02d" % [mb_secs / 60, mb_secs % 60]
 
+	var tuner_accent := Color(1.0, 0.24, 0.36) if _midi_rec.recording else (_accent_color if _active_tab != ActiveTab.BEAT_PAD else _beat.get_pattern_accent())
 	_tuner.update_tuner(
 		_synth.primary_freq,
 		tuner_active,
 		_synth.active_voice_count,
 		idle_str,
-		Color(1.0, 0.24, 0.36) if _midi_rec.recording else (_accent_color if _active_tab != ActiveTab.BEAT_PAD else _beat.get_pattern_accent()),
+		tuner_accent,
 		_midi_rec.recording,
 		midi_badge
 	)
+	if _tuner_panel != null and _tuner_panel.is_open():
+		var src_lbl := "SYNTH"
+		if _midi_in.active_midi_note_count > 0:
+			src_lbl = "MIDI IN"
+		elif _active_tab == ActiveTab.LAUNCH_PADS:
+			src_lbl = "LAUNCH"
+		elif _active_tab == ActiveTab.SEQ_LOOP:
+			src_lbl = "SEQ"
+		elif _active_tab == ActiveTab.BEAT_PAD:
+			src_lbl = "BEAT PAD"
+		elif _xy_pad_mode:
+			src_lbl = "XY PAD"
+		elif _playfield.theremin_mode:
+			src_lbl = "AIR CAM" if _air_theremin.enabled else "THEREMIN"
+		elif _playfield.harp_mode:
+			src_lbl = "LASER HARP"
+		elif _synth.arp_enabled:
+			src_lbl = "ARP"
+		_tuner_panel.update_tuner(
+			_synth.primary_freq,
+			tuner_active,
+			_synth.active_voice_count,
+			src_lbl,
+			tuner_accent
+		)
 
-	# Reactive TopPanel border breathing with combined Synth RMS, Beat Kick energy & MIDI REC pulse
+	# Live MIDI IN button activity pulse & floating drawer monitor
+	var midi_flash_now := _midi_in.activity_flash > 0.08
+	if midi_flash_now != _midi_btn_flash_on:
+		_midi_btn_flash_on = midi_flash_now
+		_refresh_ui_state()
+	if _midi_in_btn != null:
+		if _midi_in.activity_flash > 0.01:
+			var boost := 1.0 + _midi_in.activity_flash * 0.45
+			_midi_in_btn.self_modulate = Color(boost, boost, boost, 1.0)
+		elif _midi_in_btn.self_modulate != Color.WHITE:
+			_midi_in_btn.self_modulate = Color.WHITE
+	if _midi_panel != null and _midi_panel.is_open():
+		_midi_panel.update_live_monitor()
+
+	# Reactive TopPanel border breathing with combined Synth RMS, Beat Kick energy, Mic pulse & MIDI REC pulse
 	if _top_panel_sb != null:
-		var energy := clampf(_synth.rms_level * 2.2 + _beat.kick_env * 0.75 + _synth.sidechain_gr * 0.45, 0.0, 1.0)
+		var mic_e := (_mic.mic_beat_pulse * 0.45 + _mic.mic_level * 0.25) if _mic.is_listening() else 0.0
+		var energy := clampf(_synth.rms_level * 2.2 + _beat.kick_env * 0.75 + _synth.sidechain_gr * 0.45 + mic_e, 0.0, 1.0)
 		var base_col := Color(1.0, 0.24, 0.36) if _midi_rec.recording else (_accent_color if _active_tab != ActiveTab.BEAT_PAD else _beat.get_pattern_accent())
 		var target_a := clampf((0.62 if _midi_rec.recording else 0.32) + energy * 0.48, 0.28, 0.96)
 		var cur_bc := _top_panel_sb.border_color
@@ -4257,13 +5538,42 @@ func _process(delta: float) -> void:
 		if absf(cur_bc.r - want_bc.r) > 0.01 or absf(cur_bc.g - want_bc.g) > 0.01 or absf(cur_bc.b - want_bc.b) > 0.01 or absf(cur_bc.a - want_bc.a) > 0.015:
 			_top_panel_sb.border_color = cur_bc.lerp(want_bc, clampf(delta * 16.0, 0.0, 1.0))
 
+	# Live Mic listening indicator & pulsing status pill
+	if _mic.enabled:
+		_mic_pulse_time += delta * (6.2 if _mic.is_locked() else 4.2)
+		var pulse := 0.55 + 0.45 * sin(_mic_pulse_time)
+		var beat_boost := clampf(_mic.mic_beat_pulse * 0.65, 0.0, 0.65)
+		var pill_col := Color(0.16, 1.0, 0.74) if _mic.is_locked() else (Color(1.0, 0.74, 0.22) if _mic.status == MicAudioAnalyzer.Status.REQUESTING else Color(0.10, 0.92, 1.0))
+		if _mic_status_pill != null:
+			if not _mic_status_pill.visible:
+				_mic_status_pill.visible = true
+			if _mic_status_lbl != null:
+				var want_badge := _mic.get_lock_badge_text()
+				if want_badge != _last_mic_badge_txt:
+					_last_mic_badge_txt = want_badge
+					_mic_status_lbl.text = want_badge
+			if _mic_status_dot != null:
+				_mic_status_dot.modulate.a = clampf(pulse + beat_boost, 0.35, 1.0)
+				_mic_status_dot.add_theme_color_override("font_color", pill_col)
+			if _mic_status_sb != null:
+				_mic_status_sb.border_color = Color(pill_col.r, pill_col.g, pill_col.b, clampf(0.42 + pulse * 0.35 + beat_boost * 0.25, 0.35, 1.0))
+			if _mic_level_bar != null:
+				_mic_level_bar.value = clampf(_mic.mic_level + _mic.mic_beat_pulse * 0.25, 0.0, 1.0)
+			if _mic_level_fill_sb != null:
+				_mic_level_fill_sb.bg_color = Color(pill_col.r, pill_col.g, pill_col.b, 0.95)
+		var want_mic_btn := "MIC..." if _mic.status == MicAudioAnalyzer.Status.REQUESTING else "● MIC"
+		if _last_mic_btn_txt != want_mic_btn:
+			_refresh_ui_state()
+	elif _mic_status_pill != null and _mic_status_pill.visible:
+		_mic_status_pill.visible = false
+
 	# Sync Air Cam button badge if camera permission resolves asynchronously on web
 	if _playfield.theremin_mode and _air_theremin.enabled:
 		var want_air_txt := "● AIR" if _air_theremin.is_live_camera() else ("AIR FB" if _air_theremin.using_fallback else "CAM...")
 		if _air_cam_btn.text != want_air_txt:
 			_refresh_ui_state()
 
-	# Live Smart Chord Progression / Generative Arpeggiator status in ARP/CHORD rack (dirty-checked)
+	# Live Smart Chord Progression / Generative Arpeggiator / MIDI Arp Pool status in ARP/CHORD rack (dirty-checked)
 	var prog_is_gen := _synth.arp_enabled and _synth.arp_mode == SynthPresets.ArpMode.GENERATIVE
 	var prog_txt := "MANUAL HARMONY"
 	if prog_is_gen:
@@ -4272,11 +5582,16 @@ func _process(delta: float) -> void:
 	elif _synth.is_smart_chord_active():
 		var p_data := SynthPresets.get_chord_progression(_synth.chord_prog_index)
 		prog_txt = "%s · NOW: %s" % [str(p_data.get("name", "")), _synth.prog_chord_label]
+	elif _synth.arp_enabled and _synth.arp_pool_size >= 2:
+		prog_txt = "ARP POOL · %d NOTES%s" % [_synth.arp_pool_size, " [LATCH]" if _synth.has_arp_latch_voices() else ""]
+	elif _synth.arp_enabled and _synth.has_arp_latch_voices():
+		prog_txt = "ARP LATCHED · %d NOTE" % maxi(_synth.arp_pool_size, 1)
 	if prog_txt != _last_prog_text or prog_is_gen != _last_prog_is_gen:
 		_last_prog_text = prog_txt
 		_last_prog_is_gen = prog_is_gen
 		_prog_status_label.text = prog_txt
-		_prog_status_label.add_theme_color_override("font_color", Color(0.16, 1.0, 0.74) if prog_is_gen else Color(0.96, 0.35, 0.88))
+		var use_cyan := prog_is_gen or (_synth.arp_enabled and (_synth.arp_pool_size >= 2 or _synth.has_arp_latch_voices()))
+		_prog_status_label.add_theme_color_override("font_color", Color(0.16, 1.0, 0.74) if use_cyan else Color(0.96, 0.35, 0.88))
 
 	# Live MIDI session recording timer, live event count & export confirmation flashes
 	if _midi_rec.recording:
@@ -4328,9 +5643,11 @@ func _setup_storage() -> void:
 				"bank_idx": _active_bank_idx,
 				"palette_idx": _active_palette_idx,
 				"swarm_mode": _particle_swarm.swarm_mode,
+				"gen_particles_mode": _gen_particles.gen_mode,
 				"viz_mode": _spectrum_viz.viz_mode,
 				"waveform": _synth.waveform,
 				"scale_mode": _synth.scale_mode,
+				"root_semitone": _synth.root_semitone,
 				"octave": _synth.octave,
 				"filter_mode": _synth.filter_mode,
 				"filter_cutoff": snappedf(_synth.filter_cutoff, 0.01),
@@ -4353,7 +5670,13 @@ func _setup_storage() -> void:
 				"arp_rhythm_length": _synth.arp_rhythm_length,
 				"arp_rhythm_preset": _synth.arp_rhythm_preset,
 				"arp_gate_length": snappedf(_synth.arp_gate_length, 0.01),
+				"arp_swing": snappedf(_synth.arp_swing, 0.01),
+				"arp_latch": _synth.arp_latch,
 				"arp_rhythm_steps": Array(_synth.arp_rhythm_steps),
+				"seq_clock_div": _step_seq.clock_div,
+				"seq_gate": snappedf(_step_seq.gate_length, 0.01),
+				"seq_swing": snappedf(_step_seq.swing, 0.01),
+				"seq_midi_mode": _step_seq.midi_seq_mode,
 				"overdrive": snappedf(_synth.overdrive, 0.01),
 				"bitcrush": snappedf(_synth.bitcrush, 0.01),
 				"vinyl_enabled": _synth.vinyl_enabled,
@@ -4404,6 +5727,12 @@ func _setup_storage() -> void:
 				"master_tube_drive": snappedf(_master_tube_drive, 0.01),
 				"master_limiter_enabled": _master_limiter_enabled,
 				"master_ceiling_db": snappedf(_master_ceiling_db, 0.1),
+				"master_comp_enabled": _master_comp_enabled,
+				"master_comp_threshold_db": snappedf(_master_comp_threshold_db, 0.5),
+				"master_comp_ratio": snappedf(_master_comp_ratio, 0.1),
+				"master_comp_attack_ms": snappedf(_master_comp_attack_ms, 0.5),
+				"master_comp_release_ms": snappedf(_master_comp_release_ms, 5.0),
+				"master_comp_makeup_db": snappedf(_master_comp_makeup_db, 0.5),
 				"gyro_enabled": _gyro.enabled,
 				"gyro_sens": snappedf(_gyro.sensitivity, 0.05),
 				"gyro_fx_warp": _gyro_fx_warp,
@@ -4420,10 +5749,20 @@ func _setup_storage() -> void:
 				"harp_mode": _playfield.harp_mode,
 				"theremin_mode": _playfield.theremin_mode,
 				"xy_pad_mode": _xy_pad_mode,
+				"xy_pad_submode": _xy_playfield.pad_mode,
 				"xy_x_param": _xy_playfield.x_param,
 				"xy_y_param": _xy_playfield.y_param,
 				"xy_latch": _xy_playfield.latch_enabled,
+				"xy_morph_a_idx": _morph_a_idx,
+				"xy_morph_b_idx": _morph_b_idx,
+				"xy_morph_y_target": _xy_playfield.morph_y_target,
+				"xy_morph_x": snappedf(_xy_playfield.morph_anchor.x, 0.005),
+				"xy_morph_y": snappedf(_xy_playfield.morph_anchor.y, 0.005),
 				"ui_size_tier": _ui_size_tier,
+				"tuner_a4_ref": _tuner_a4_ref,
+				"midi_channel_filter": _midi_in.channel_filter,
+				"midi_velocity_curve": _midi_in.velocity_curve,
+				"midi_pb_range": _midi_in.pitch_bend_range,
 				"launch_pads": _launch_engine.serialize_state(),
 			}
 		}
@@ -4442,6 +5781,7 @@ func _setup_storage() -> void:
 		_active_bank_idx = clampi(int(d.get("bank_idx", -1)), -1, _all_bank_presets.size() - 1)
 		_active_palette_idx = clampi(int(d.get("palette_idx", 0)), 0, SynthPresets.COLOR_PALETTES.size() - 1)
 		_particle_swarm.set_swarm_mode(int(d.get("swarm_mode", ParticleSwarmVisualizer.SwarmMode.SWIRL)))
+		_gen_particles.set_gen_mode(int(d.get("gen_particles_mode", GenerativeParticleVisualizer.GenMode.NEBULA)))
 		_spectrum_viz.set_viz_mode(int(d.get("viz_mode", SpectrumVisualizer.VizMode.SPECTRUM)))
 		if _active_bank_idx >= 0 and _active_bank_idx < _all_bank_presets.size():
 			var sb_e: Dictionary = _all_bank_presets[_active_bank_idx]
@@ -4454,6 +5794,7 @@ func _setup_storage() -> void:
 		_sync_visual_palette()
 		_synth.waveform = clampi(int(d.get("waveform", _synth.waveform)), 0, SynthPresets.WAVEFORM_NAMES.size() - 1)
 		_synth.scale_mode = clampi(int(d.get("scale_mode", _synth.scale_mode)), 0, SynthPresets.SCALE_NAMES.size() - 1)
+		_synth.root_semitone = posmod(int(d.get("root_semitone", _synth.root_semitone)), 12)
 		_synth.octave = clampi(int(d.get("octave", _synth.octave)), -2, 2)
 		_synth.filter_mode = clampi(int(d.get("filter_mode", _synth.filter_mode)), 0, SynthPresets.FILTER_NAMES.size() - 1)
 		_synth.filter_cutoff = clampf(float(d.get("filter_cutoff", _synth.filter_cutoff)), 0.0, 1.0)
@@ -4476,6 +5817,12 @@ func _setup_storage() -> void:
 		_synth.arp_octaves = clampi(int(d.get("arp_octaves", _synth.arp_octaves)), 1, 3)
 		_synth.set_arp_rhythm_length(int(d.get("arp_rhythm_length", _synth.arp_rhythm_length)))
 		_synth.arp_gate_length = clampf(float(d.get("arp_gate_length", _synth.arp_gate_length)), 0.15, 0.98)
+		_synth.arp_swing = clampf(float(d.get("arp_swing", _synth.arp_swing)), 0.0, 0.35)
+		_synth.set_arp_latch(bool(d.get("arp_latch", false)))
+		_step_seq.set_clock_div(int(d.get("seq_clock_div", SynthPresets.ArpRate.SIXTEENTH)))
+		_step_seq.set_gate_length(float(d.get("seq_gate", _step_seq.gate_length)))
+		_step_seq.set_swing(float(d.get("seq_swing", _step_seq.swing)))
+		_step_seq.midi_seq_mode = clampi(int(d.get("seq_midi_mode", StepSequencer.MidiSeqMode.RECORD_ONLY)), 0, StepSequencer.MIDI_SEQ_MODE_NAMES.size() - 1)
 		var saved_rp := int(d.get("arp_rhythm_preset", _synth.arp_rhythm_preset))
 		if d.has("arp_rhythm_steps") and d["arp_rhythm_steps"] is Array:
 			var raw_arr: Array = d["arp_rhythm_steps"]
@@ -4541,6 +5888,13 @@ func _setup_storage() -> void:
 		_master_tube_drive = clampf(float(d.get("master_tube_drive", 0.18)), 0.0, 1.0)
 		_master_limiter_enabled = bool(d.get("master_limiter_enabled", true))
 		_master_ceiling_db = clampf(float(d.get("master_ceiling_db", -0.3)), -6.0, -0.1)
+		_master_comp_enabled = bool(d.get("master_comp_enabled", true))
+		_master_comp_threshold_db = clampf(float(d.get("master_comp_threshold_db", -12.0)), -36.0, 0.0)
+		_master_comp_ratio = clampf(float(d.get("master_comp_ratio", 2.5)), 1.5, 12.0)
+		_master_comp_attack_ms = clampf(float(d.get("master_comp_attack_ms", 12.0)), 0.5, 50.0)
+		_master_comp_release_ms = clampf(float(d.get("master_comp_release_ms", 120.0)), 20.0, 500.0)
+		_master_comp_makeup_db = clampf(float(d.get("master_comp_makeup_db", 2.0)), 0.0, 18.0)
+		_sync_master_compressor()
 		_sync_master_output()
 		_gyro.enabled = bool(d.get("gyro_enabled", true))
 		_gyro.sensitivity = clampf(float(d.get("gyro_sens", 1.0)), 0.2, 2.5)
@@ -4561,16 +5915,141 @@ func _setup_storage() -> void:
 			int(d.get("xy_y_param", SynthEngine.XyParam.RESONANCE))
 		)
 		_xy_playfield.set_latch_enabled(bool(d.get("xy_latch", false)))
+		_morph_a_idx = clampi(int(d.get("xy_morph_a_idx", 0)), 0, maxi(_all_bank_presets.size() - 1, 0))
+		_morph_b_idx = clampi(int(d.get("xy_morph_b_idx", 1)), 0, maxi(_all_bank_presets.size() - 1, 0))
+		_sync_preset_morph_pair()
+		_xy_playfield.set_morph_y_target(int(d.get("xy_morph_y_target", SynthEngine.MorphYTarget.BRIGHTNESS)))
+		_xy_playfield.set_morph_position(
+			float(d.get("xy_morph_x", 0.5)),
+			float(d.get("xy_morph_y", 0.5))
+		)
+		_xy_playfield.set_pad_mode(int(d.get("xy_pad_submode", XyPerformancePad.PadMode.AXES)))
 		if bool(d.get("xy_pad_mode", false)):
 			_set_xy_pad_mode(true)
 		elif bool(d.get("theremin_mode", false)):
+			_synth.set_preset_morph(false, _xy_playfield.composite_x, _xy_playfield.composite_y, _xy_playfield.morph_y_target)
 			_playfield.set_theremin_mode(true)
 		else:
+			_synth.set_preset_morph(false, _xy_playfield.composite_x, _xy_playfield.composite_y, _xy_playfield.morph_y_target)
 			_playfield.set_harp_mode(bool(d.get("harp_mode", false)))
 		if d.has("launch_pads") and d["launch_pads"] is Dictionary:
 			_launch_engine.deserialize_state(d["launch_pads"] as Dictionary)
 		var saved_ui_tier := clampi(int(d.get("ui_size_tier", 0)), 0, UI_SIZE_SCALES.size() - 1)
 		if saved_ui_tier != _ui_size_tier:
 			_apply_ui_size_tier(saved_ui_tier, false)
+		var saved_a4 := clampf(float(d.get("tuner_a4_ref", 440.0)), 400.0, 480.0)
+		_tuner_a4_ref = saved_a4
+		_tuner.set_a4_reference(saved_a4)
+		if _tuner_panel != null:
+			_tuner_panel.set_a4_reference(saved_a4)
+		_midi_in.set_channel_filter(int(d.get("midi_channel_filter", 0)))
+		_midi_in.set_velocity_curve(int(d.get("midi_velocity_curve", MidiInputManager.VelocityCurve.LINEAR)))
+		_midi_in.set_pitch_bend_range(float(d.get("midi_pb_range", 2.0)))
+		if _midi_panel != null:
+			_midi_panel.refresh_from_manager()
 		_update_hint_text(false)
 		_refresh_ui_state()
+
+
+# =============================================================================
+# LLM BRIDGE CALLBACKS (called by LlmBridge / window.SyntholiloquyLLM)
+# =============================================================================
+
+func llm_get_active_preset_meta() -> Dictionary:
+	if _active_bank_idx >= 0 and _active_bank_idx < _all_bank_presets.size():
+		var p: Dictionary = _all_bank_presets[_active_bank_idx]
+		return {
+			"index": _active_bank_idx,
+			"id": str(p.get("id", "")),
+			"name": str(p.get("name", "")),
+			"category": str(p.get("category", "")),
+			"is_user": bool(p.get("is_user", false)),
+		}
+	return {"index": -1, "id": "", "name": "Custom", "category": "USER", "is_user": true}
+
+
+func llm_set_palette(idx: int) -> void:
+	_apply_color_palette(idx, false)
+
+
+func llm_sync_ui() -> void:
+	_sync_all_sliders()
+	_refresh_ui_state()
+
+
+func llm_create_preset(preset_name: String, category: String, description: String, should_load: bool) -> Dictionary:
+	var clean_name := preset_name.strip_edges().substr(0, 30)
+	if clean_name.is_empty():
+		clean_name = "AI Patch %d" % (_user_presets.size() + 1)
+	var cat_clean := PresetBankData.normalize_category(category)
+	var snap := _synth.export_patch_snapshot(clean_name, cat_clean, _accent_color)
+	if not description.strip_edges().is_empty():
+		snap["subtitle"] = description.strip_edges().substr(0, 72)
+	_user_presets.append(snap)
+	_rebuild_all_bank_presets()
+	var new_idx := _all_bank_presets.size() - 1
+	if should_load:
+		_apply_sound_bank_by_index(new_idx, false)
+	_save_user_presets()
+	_refresh_ui_state()
+	_show_status_toast("● AI PRESET SAVED: %s" % clean_name, 2.4, Color(0.18, 1.0, 0.78))
+	return {
+		"ok": true,
+		"index": new_idx,
+		"id": str(snap.get("id", "")),
+		"name": clean_name,
+		"category": cat_clean,
+		"loaded": should_load,
+	}
+
+
+func llm_load_preset(name_or_id: Variant) -> Dictionary:
+	if _all_bank_presets.is_empty():
+		_rebuild_all_bank_presets()
+	if name_or_id is int or name_or_id is float:
+		var idx := clampi(int(round(float(name_or_id))), 0, maxi(_all_bank_presets.size() - 1, 0))
+		_apply_sound_bank_by_index(idx, false)
+		return {"ok": true, "preset": llm_get_active_preset_meta()}
+	var q := str(name_or_id).strip_edges().to_lower()
+	if q.is_empty():
+		return {"ok": false, "error": "Preset name or id required"}
+	var best_idx := -1
+	for i in range(_all_bank_presets.size()):
+		var p: Dictionary = _all_bank_presets[i]
+		var pid := str(p.get("id", "")).to_lower()
+		var pname := str(p.get("name", "")).to_lower()
+		if pid == q or pname == q:
+			best_idx = i
+			break
+		if best_idx == -1 and (pname.contains(q) or pid.contains(q)):
+			best_idx = i
+	if best_idx == -1:
+		return {"ok": false, "error": "Preset not found: '%s'" % str(name_or_id)}
+	_apply_sound_bank_by_index(best_idx, false)
+	return {"ok": true, "preset": llm_get_active_preset_meta()}
+
+
+func llm_list_presets(category_filter: String = "") -> Array:
+	if _all_bank_presets.is_empty():
+		_rebuild_all_bank_presets()
+	var cat_q := category_filter.strip_edges().to_upper()
+	var out: Array = []
+	for i in range(_all_bank_presets.size()):
+		var p: Dictionary = _all_bank_presets[i]
+		var pcat := str(p.get("category", ""))
+		if not cat_q.is_empty() and cat_q != "ALL":
+			if cat_q == "USER":
+				if not bool(p.get("is_user", false)):
+					continue
+			elif pcat.to_upper() != cat_q:
+				continue
+		out.append({
+			"index": i,
+			"id": str(p.get("id", "")),
+			"name": str(p.get("name", "")),
+			"category": pcat,
+			"subtitle": str(p.get("subtitle", "")),
+			"is_user": bool(p.get("is_user", false)),
+		})
+	return out
+

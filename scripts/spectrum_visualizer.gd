@@ -9,10 +9,12 @@ enum VizMode {
 
 const VIZ_MODE_NAMES := ["SPEC", "SCOPE", "DUAL"]
 const SCOPE_DRAW_POINTS := 128
+const SCOPE_TRAIL_FRAMES := 10
+const SCOPE_TRAIL_INTERVAL := 0.0165  # ~60Hz snapshot rate -> ~165ms smooth CRT phosphor tail
 
 const NUM_BANDS := 48
 const MIN_FREQ := 32.0
-const MAX_FREQ := 12000.0
+const MAX_FREQ := 16000.0
 const MIN_DB := 64.0
 const ECHO_HISTORY_FRAMES := 56
 const ECHO_SAMPLE_INTERVAL := 0.028  # ~35.7 Hz -> ~1.56s history window
@@ -21,6 +23,7 @@ const FREQ_MARKERS := [
 	{"freq": 250.0, "label": "250Hz"},
 	{"freq": 1000.0, "label": "1kHz"},
 	{"freq": 4000.0, "label": "4kHz"},
+	{"freq": 12000.0, "label": "12kHz"},
 ]
 
 var synth_engine: SynthEngine
@@ -72,12 +75,17 @@ var _smooth_crest_pts := PackedVector2Array()
 var _echo1_pts := PackedVector2Array()
 var _echo2_pts := PackedVector2Array()
 
-# Pre-allocated real-time oscilloscope buffers (zero per-frame allocations)
+# Pre-allocated real-time oscilloscope & CRT phosphor persistence ring buffer (zero per-frame allocations)
 var _scope_linear := PackedFloat32Array()
+var _scope_cur_norm := PackedFloat32Array()
 var _scope_pts := PackedVector2Array()
-var _scope_trail1_pts := PackedVector2Array()
-var _scope_trail2_pts := PackedVector2Array()
-var _scope_has_trail: bool = false
+var _scope_work_pts := PackedVector2Array()
+var _scope_trail_ring := PackedFloat32Array()
+var _scope_trail_energy := PackedFloat32Array()
+var _scope_trail_write: int = 0
+var _scope_trail_filled: int = 0
+var _scope_trail_accum: float = 0.0
+var _scope_afterglow: float = 0.0
 var _scope_smooth_gain: float = 1.0
 
 # Smoothed 4-band + Master bus dynamics telemetry
@@ -169,17 +177,37 @@ func _ready() -> void:
 
 	_scope_linear.resize(SynthEngine.SCOPE_SIZE)
 	_scope_linear.fill(0.0)
+	_scope_cur_norm.resize(SCOPE_DRAW_POINTS)
+	_scope_cur_norm.fill(0.0)
 	_scope_pts.resize(SCOPE_DRAW_POINTS)
-	_scope_trail1_pts.resize(SCOPE_DRAW_POINTS)
-	_scope_trail2_pts.resize(SCOPE_DRAW_POINTS)
+	_scope_work_pts.resize(SCOPE_DRAW_POINTS)
+	_scope_trail_ring.resize(SCOPE_TRAIL_FRAMES * SCOPE_DRAW_POINTS)
+	_scope_trail_ring.fill(0.0)
+	_scope_trail_energy.resize(SCOPE_TRAIL_FRAMES)
+	_scope_trail_energy.fill(0.0)
 
 	call_deferred("_bind_analyzer")
 
 
 func set_viz_mode(mode: int) -> void:
 	viz_mode = clampi(mode, 0, VIZ_MODE_NAMES.size() - 1)
-	_scope_has_trail = false
+	_scope_trail_write = 0
+	_scope_trail_filled = 0
+	_scope_trail_accum = 0.0
+	_scope_afterglow = 0.0
 	queue_redraw()
+
+
+func get_bands() -> PackedFloat32Array:
+	return _bands
+
+
+func get_peaks() -> PackedFloat32Array:
+	return _peaks
+
+
+func get_freq_norm(freq: float) -> float:
+	return clampf((log(clampf(freq, MIN_FREQ, MAX_FREQ)) - _log_min_freq) * _inv_log_span, 0.0, 1.0)
 
 
 func _bind_analyzer() -> void:
@@ -384,6 +412,10 @@ func _process(delta: float) -> void:
 		var t2 := _echo_history[row2 + i] * tap2_gain
 		_echo1_bands[i] = lerpf(_echo1_bands[i], t1, e_lerp)
 		_echo2_bands[i] = lerpf(_echo2_bands[i], t2, e_lerp)
+
+	if viz_mode != VizMode.SPECTRUM:
+		_scope_trail_accum = minf(_scope_trail_accum + dt, SCOPE_TRAIL_INTERVAL * 2.0)
+		_scope_afterglow = maxf(_scope_afterglow * exp(-dt * 4.2), 0.0)
 
 	queue_redraw()
 
@@ -748,15 +780,14 @@ func _draw_oscilloscope(w: float, h: float, primary_col: Color, sec_col: Color, 
 	var target_gain := clampf(0.76 / maxf(max_abs, 0.18), 1.0, 2.4) if max_abs > 0.015 else 1.0
 	_scope_smooth_gain = lerpf(_scope_smooth_gain, target_gain, 0.16)
 
-	# Shift 2-frame phosphor persistence trails (zero allocations)
-	if _scope_has_trail:
-		for i in range(SCOPE_DRAW_POINTS):
-			_scope_trail2_pts[i] = _scope_trail1_pts[i]
-			_scope_trail1_pts[i] = _scope_pts[i]
-
-	# Build current oscilloscope trace polyline
+	# Build current normalized oscilloscope trace & screen polyline
 	var inv_span := 1.0 / float(SCOPE_DRAW_POINTS - 1)
 	var is_idle := max_abs < 0.008
+	var energy_boost := clampf(max_abs * 1.4 + master_dyn * 0.5, 0.0, 1.0)
+	_scope_afterglow = maxf(_scope_afterglow, energy_boost)
+	var glow_energy := maxf(energy_boost, _scope_afterglow * 0.86)
+	var mode_alpha := 1.0 if viz_mode == VizMode.OSCILLOSCOPE else 0.88
+
 	for i in range(SCOPE_DRAW_POINTS):
 		var t := float(i) * inv_span
 		var x := pad_x + t * usable_w
@@ -767,26 +798,55 @@ func _draw_oscilloscope(w: float, h: float, primary_col: Color, sec_col: Color, 
 			sample_v = sin(_time * 2.6 + t * TAU * 2.5 + _smooth_tilt_x * 2.0) * 0.045 * env_edge
 		else:
 			sample_v = clampf(_scope_linear[trigger_idx + i] * _scope_smooth_gain, -1.12, 1.12)
-		var y := center_y - sample_v * amp_h
-		_scope_pts[i] = Vector2(x, y)
+		_scope_cur_norm[i] = sample_v
+		_scope_pts[i] = Vector2(x, center_y - sample_v * amp_h)
 
-	if not _scope_has_trail:
-		for i in range(SCOPE_DRAW_POINTS):
-			_scope_trail1_pts[i] = _scope_pts[i]
-			_scope_trail2_pts[i] = _scope_pts[i]
-		_scope_has_trail = true
+	# 4. Multi-Frame CRT Phosphor Persistence Ghost Trails (oldest -> newest, resize-safe projection)
+	if _scope_trail_filled > 0:
+		var count := _scope_trail_filled
+		var oldest_slot := posmod(_scope_trail_write - count, SCOPE_TRAIL_FRAMES)
+		for step in range(count):
+			var slot := (oldest_slot + step) % SCOPE_TRAIL_FRAMES
+			var base_off := slot * SCOPE_DRAW_POINTS
+			var age_norm := float(step + 1) / float(count)
+			var decay := pow(age_norm, 1.85)
+			var slot_e := maxf(_scope_trail_energy[slot], glow_energy * 0.38)
+			var alpha_scale := (0.048 + slot_e * 0.30) * decay * mode_alpha
+			if alpha_scale < 0.006:
+				continue
 
-	# 4. Phosphor Persistence Ghost Trails (secondary & tertiary neon hues)
-	var energy_boost := clampf(max_abs * 1.4 + master_dyn * 0.5, 0.0, 1.0)
-	var t2_col := sec_col.lerp(ter_col, 0.45)
-	draw_polyline(_scope_trail2_pts, Color(t2_col.r, t2_col.g, t2_col.b, 0.10 + energy_boost * 0.14), 5.0, true)
-	draw_polyline(_scope_trail1_pts, Color(ter_col.r, ter_col.g, ter_col.b, 0.16 + energy_boost * 0.24), 3.2, true)
+			for i in range(SCOPE_DRAW_POINTS):
+				var t := float(i) * inv_span
+				_scope_work_pts[i] = Vector2(pad_x + t * usable_w, center_y - _scope_trail_ring[base_off + i] * amp_h)
 
-	# 5. Primary Multi-Pass Glowing Neon Oscilloscope Beam
+			# Dual-layer CRT phosphor hue shift through active theme palette (secondary -> tertiary -> primary)
+			var trail_col := sec_col.lerp(ter_col, clampf(age_norm * 1.18, 0.0, 1.0))
+			if age_norm > 0.60:
+				trail_col = trail_col.lerp(primary_col, ((age_norm - 0.60) / 0.40) * 0.58)
+
+			# Wide velvety phosphor afterglow halo on the freshest 3 persistence ghosts
+			if step >= count - 3:
+				draw_polyline(_scope_work_pts, Color(trail_col.r, trail_col.g, trail_col.b, alpha_scale * 0.38), lerpf(8.0, 13.0, age_norm), true)
+			draw_polyline(_scope_work_pts, Color(trail_col.r, trail_col.g, trail_col.b, alpha_scale), lerpf(1.7, 3.8, age_norm), true)
+
+	# 5. Primary Multi-Pass Glowing CRT Neon Oscilloscope Beam
 	var outer_col := primary_col.lerp(ter_col, clampf(_smooth_res * 0.45, 0.0, 0.45))
-	draw_polyline(_scope_pts, Color(outer_col.r, outer_col.g, outer_col.b, 0.16 + energy_boost * 0.26), 13.0, true)
-	draw_polyline(_scope_pts, Color(primary_col.r, primary_col.g, primary_col.b, 0.42 + energy_boost * 0.42), 4.4, true)
-	draw_polyline(_scope_pts, Color(0.88, 0.98, 1.0, 0.55 + energy_boost * 0.42), 1.8, true)
+	draw_polyline(_scope_pts, Color(outer_col.r, outer_col.g, outer_col.b, (0.14 + glow_energy * 0.28) * mode_alpha), 15.0, true)
+	draw_polyline(_scope_pts, Color(primary_col.r, primary_col.g, primary_col.b, (0.44 + glow_energy * 0.44) * mode_alpha), 4.6, true)
+	var core_col := primary_col.lerp(Color(1.0, 1.0, 1.0), 0.78)
+	draw_polyline(_scope_pts, Color(core_col.r, core_col.g, core_col.b, (0.58 + glow_energy * 0.40) * mode_alpha), 1.9, true)
+
+	# Capture normalized waveform snapshot into phosphor ring buffer at steady ~60Hz cadence
+	if _scope_trail_filled == 0 or _scope_trail_accum >= SCOPE_TRAIL_INTERVAL:
+		if _scope_trail_accum >= SCOPE_TRAIL_INTERVAL:
+			_scope_trail_accum -= SCOPE_TRAIL_INTERVAL
+		var dst_off := _scope_trail_write * SCOPE_DRAW_POINTS
+		for i in range(SCOPE_DRAW_POINTS):
+			_scope_trail_ring[dst_off + i] = _scope_cur_norm[i]
+		_scope_trail_energy[_scope_trail_write] = glow_energy
+		_scope_trail_write = (_scope_trail_write + 1) % SCOPE_TRAIL_FRAMES
+		if _scope_trail_filled < SCOPE_TRAIL_FRAMES:
+			_scope_trail_filled += 1
 
 	# 6. Subtle Oscilloscope HUD Stamp (Waveform + Filter + Drive telemetry)
 	if _font_mono != null and synth_engine != null and viz_mode == VizMode.OSCILLOSCOPE:

@@ -151,7 +151,7 @@ async function shot(page, name) {
 
 // ---------------- Desktop ----------------
 {
-	const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true, permissions: ['camera'] });
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true, permissions: ['camera', 'microphone'] });
 	await ctx.addInitScript(AUDIO_TAP);
 	const page = await ctx.newPage();
 	const consoleErrors = [];
@@ -234,20 +234,68 @@ async function shot(page, name) {
 	await gotoView(page, 'synth');
 
 	// AIR CAM (theremin hand tracking) on Chromium's fake camera. Button positions
-	// are for the 1280x720 desktop layout: THEREMIN, then AIR CAM beside it.
-	await page.mouse.click(874, 31);
+	// are for the 1280x720 desktop layout (1.2.0 top bar: … HARP THEREMIN [AIR CAM]
+	// XY PAD … MIC MIDI IN UI). AIR CAM only shows while THEREMIN is on, and the
+	// right-anchored bar then pushes THEREMIN left. If the bar changes, this check
+	// fails on the telemetry assertion; re-measure from a 1x screenshot.
+	await page.mouse.click(815, 31);
 	await page.waitForTimeout(700);
 	const airPeak = await peakOver(page, 3600, async () => {
-		await page.mouse.click(898, 31);
+		await page.mouse.click(853, 31);
 	});
 	const airEv = await page.evaluate(() => window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'air_cam').map((e) => `${e.props.state}/${e.props.source}`));
 	check(airEv.includes('live/web'), 'AIR CAM goes live on a camera (telemetry)', airEv.join(','));
 	audioCheck(airPeak > 0.01, 'AIR CAM hand tracking plays the theremin', `peak ${airPeak.toFixed(3)}`);
 	await shot(page, '07-aircam-desktop');
-	await page.mouse.click(898, 31); // AIR CAM off
+	await page.mouse.click(853, 31); // AIR CAM off
 	await page.waitForTimeout(300);
-	await page.mouse.click(818, 31); // THEREMIN off (it shifts left once AIR CAM shows)
+	await page.mouse.click(782, 31); // THEREMIN off (it shifts left once AIR CAM shows)
 	await page.waitForTimeout(300);
+
+	// MIC SYNC on Chromium's fake microphone (a periodic beep): the browser path
+	// opens getUserMedia + an AnalyserNode and reports through telemetry.
+	await page.mouse.click(1159, 31); // MIC (1.2.0 bar, THEREMIN off)
+	let micEv = [];
+	for (let waited = 0; waited < 10000 && !micEv.includes('listening/web'); waited += 500) {
+		await page.waitForTimeout(500);
+		micEv = await page.evaluate(() => window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'mic_sync').map((e) => `${e.props.state}/${e.props.source}`));
+	}
+	check(micEv.includes('listening/web'), 'MIC SYNC opens the microphone (telemetry)', micEv.join(',') || 'no mic_sync events');
+	await shot(page, '08-mic-sync-desktop');
+	await page.mouse.click(1159, 31); // MIC off
+	await page.waitForTimeout(400);
+	const micOff = await page.evaluate(() => window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'mic_sync').map((e) => e.props.state));
+	check(micOff[micOff.length - 1] === 'off', 'MIC SYNC turns off and releases the microphone', micOff.join(','));
+
+	// AI bridge: the JS API (and its upstream alias), a postMessage round trip
+	// answered to this origin, and a note triggered through it reaching audio.
+	// Godot 4.5 drops JavaScriptBridge callback return values, so each call
+	// leaves its result in .lastResult, which is what external scripts read.
+	const api = await page.evaluate(() => {
+		const a = window.SyntholiloquyLLM;
+		if (!a) return { ok: false };
+		const call = (m, ...args) => { a[m](...args); return a.lastResult; };
+		const ready = a.ready === true;
+		const schema = call('getSchema');
+		const state = call('getState');
+		return { ok: true, ready, name: schema && schema.name, alias: window.NeonWaveLLM === a, cmds: (schema && schema.commands || []).length, stateKeys: state ? Object.keys(state).length : 0 };
+	});
+	check(api.ok && api.ready && api.name === 'SyntholiloquyLLM' && api.alias && api.cmds > 5, 'AI bridge: window.SyntholiloquyLLM returns results (+ NeonWaveLLM alias)', JSON.stringify(api));
+	check(api.stateKeys > 3, 'AI bridge: getState() returns the live state', `${api.stateKeys} keys`);
+	const rt = await page.evaluate(() => new Promise((res) => {
+		const t = setTimeout(() => res({ timeout: true }), 4000);
+		window.addEventListener('message', function onMsg(ev) {
+			if (!ev.data || ev.data.source !== 'SyntholiloquyLLM_Response' || ev.data.id !== 'verify-1') return;
+			window.removeEventListener('message', onMsg); clearTimeout(t);
+			res({ ok: ev.data.ok, origin: ev.origin, hasState: !!(ev.data.result && typeof ev.data.result === 'object') });
+		});
+		window.postMessage({ source: 'SyntholiloquyLLM', id: 'verify-1', command: { action: 'getState' } }, location.origin);
+	}));
+	check(rt.ok && rt.hasState && rt.origin === new URL(page.url()).origin, 'AI bridge: postMessage getState round trip', JSON.stringify(rt));
+	const bridgePeak = await peakOver(page, 1800, async () => {
+		await page.evaluate(() => window.SyntholiloquyLLM.executeCommand({ action: 'triggerChord', notes: ['A3', 'C4', 'E4'], duration_ms: 900, velocity: 0.9 }));
+	});
+	audioCheck(bridgePeak > 0.01, 'AI bridge: triggerChord reaches audio', `peak ${bridgePeak.toFixed(3)}`);
 
 	// Telemetry: Godot's AppTelemetry should have reported through the host.
 	const ev = await page.evaluate(() => window.syntholiloquy.diagnostics().events);

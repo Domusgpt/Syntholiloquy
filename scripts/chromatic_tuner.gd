@@ -4,6 +4,9 @@ extends Control
 ## Sleek glowing neon chromatic note tuner widget for the Top HUD.
 ## Displays active chromatic note + octave, exact frequency (Hz), cents deviation,
 ## and a real-time -50 to +50 cents glowing bar/needle with an in-tune lock indicator.
+## Click/tap to toggle the dedicated full Chromatic Pitch Tuner display module.
+
+signal tuner_clicked
 
 const IN_TUNE_CENTS := 5.0
 const COLOR_IN_TUNE := Color(0.10, 1.0, 0.72)    # Electric cyan-emerald
@@ -13,6 +16,7 @@ const COLOR_IDLE := Color(0.28, 0.42, 0.62)
 
 var _active: bool = false
 var _freq_hz: float = 0.0
+var _a4_ref_hz: float = 440.0
 var _note_name: String = "--"
 var _cents: float = 0.0
 var _disp_cents: float = 0.0
@@ -21,6 +25,8 @@ var _idle_status: String = "READY"
 var _accent_color: Color = Color(0.10, 0.92, 1.0)
 var _midi_recording: bool = false
 var _midi_rec_badge: String = ""
+var _panel_open: bool = false
+var _hovered: bool = false
 
 var _active_glow: float = 0.0
 var _in_tune_glow: float = 0.0
@@ -35,7 +41,19 @@ var _dirty: bool = true
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(182.0, 34.0)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	tooltip_text = "Click to Open / Close Full Chromatic Pitch Tuner (F8)"
+	mouse_entered.connect(func() -> void:
+		_hovered = true
+		_dirty = true
+		queue_redraw()
+	)
+	mouse_exited.connect(func() -> void:
+		_hovered = false
+		_dirty = true
+		queue_redraw()
+	)
 	_font_bold = ThemeDB.fallback_font
 	_font_mono = ThemeDB.fallback_font
 	if ResourceLoader.exists("res://assets/fonts/ChakraPetch-Bold.ttf"):
@@ -47,6 +65,32 @@ func _ready() -> void:
 	_bg_style.set_border_width_all(1)
 	_bg_style.set_corner_radius_all(7)
 	_diamond_pts.resize(4)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			tuner_clicked.emit()
+			accept_event()
+	elif event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			tuner_clicked.emit()
+			accept_event()
+
+
+func set_a4_reference(a4_hz: float) -> void:
+	_a4_ref_hz = clampf(a4_hz, 400.0, 480.0)
+	_dirty = true
+	queue_redraw()
+
+
+func set_panel_open(open_state: bool) -> void:
+	if _panel_open != open_state:
+		_panel_open = open_state
+		_dirty = true
+		queue_redraw()
 
 
 func set_fonts(bold_font: Font, mono_font: Font) -> void:
@@ -69,7 +113,7 @@ func update_tuner(freq_hz: float, is_active: bool, voice_count: int, idle_status
 	if is_active and freq_hz > 15.0:
 		_active = true
 		_freq_hz = freq_hz
-		var midi_f := 69.0 + 12.0 * (log(freq_hz / 440.0) / log(2.0))
+		var midi_f := 69.0 + 12.0 * (log(freq_hz / _a4_ref_hz) / log(2.0))
 		var nearest := int(round(midi_f))
 		_cents = clampf((midi_f - float(nearest)) * 100.0, -50.0, 50.0)
 		var note_idx := posmod(nearest, 12)
@@ -127,13 +171,20 @@ func _draw() -> void:
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 7.5)
 	var rec_col := Color(1.0, 0.22, 0.34)
 	var border_col := rec_col.lerp(Color(1.0, 0.52, 0.60), pulse * 0.35) if _midi_recording else COLOR_IDLE.lerp(tune_col, 0.25 + _active_glow * 0.65)
+	if _panel_open and not _midi_recording:
+		border_col = _accent_color.lerp(COLOR_IN_TUNE, 0.35)
+	elif _hovered and not _midi_recording:
+		border_col = border_col.lerp(Color.WHITE, 0.32)
 
-	# 1. Recessed dark glass housing with subtle neon outer glow when active or MIDI recording
+	# 1. Recessed dark glass housing with subtle neon outer glow when active, open, or MIDI recording
 	var rect := Rect2(Vector2.ZERO, Vector2(w, h))
-	_bg_style.border_color = Color(border_col.r, border_col.g, border_col.b, (0.68 + pulse * 0.28) if _midi_recording else (0.42 + _active_glow * 0.50))
+	_bg_style.border_color = Color(border_col.r, border_col.g, border_col.b, (0.68 + pulse * 0.28) if _midi_recording else (0.92 if _panel_open else (0.76 if _hovered else (0.42 + _active_glow * 0.50))))
 	if _midi_recording:
 		_bg_style.shadow_color = Color(rec_col.r, rec_col.g, rec_col.b, 0.20 + pulse * 0.20)
 		_bg_style.shadow_size = 5
+	elif _panel_open:
+		_bg_style.shadow_color = Color(border_col.r, border_col.g, border_col.b, 0.28)
+		_bg_style.shadow_size = 6
 	elif _active_glow > 0.05:
 		_bg_style.shadow_color = Color(tune_col.r, tune_col.g, tune_col.b, (0.22 + _in_tune_glow * 0.20) * _active_glow)
 		_bg_style.shadow_size = 5
@@ -143,6 +194,23 @@ func _draw() -> void:
 
 	# Subtle top sheen highlight
 	draw_line(Vector2(8.0, 1.5), Vector2(w - 8.0, 1.5), Color(border_col.r, border_col.g, border_col.b, 0.16 + (_active_glow * 0.22 if not _midi_recording else 0.30)), 1.0)
+
+	# Tiny expand/collapse chevron in top-right corner to signal interactive tuner module
+	var chev_cx := w - 6.5
+	var chev_cy := 5.5
+	var chev_col := Color(border_col.r, border_col.g, border_col.b, 0.90 if (_panel_open or _hovered) else 0.48)
+	if _panel_open:
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(chev_cx - 3.0, chev_cy + 1.5),
+			Vector2(chev_cx + 3.0, chev_cy + 1.5),
+			Vector2(chev_cx, chev_cy - 2.0),
+		]), chev_col)
+	else:
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(chev_cx - 3.0, chev_cy - 1.5),
+			Vector2(chev_cx + 3.0, chev_cy - 1.5),
+			Vector2(chev_cx, chev_cy + 2.0),
+		]), chev_col)
 
 	# 2. Left Note Badge Zone (x: 4 .. 56)
 	var div_x := 58.0
@@ -169,24 +237,26 @@ func _draw() -> void:
 		draw_circle(dot_pos, 2.5, Color(1.0, 0.30, 0.42, 0.78 + pulse * 0.22))
 
 	# 3. Right Zone: Top Row (Exact Hz + Cents/Status) & Bottom Row (Cents Meter Bar)
-	var rx := div_x + 7.0
-	var rw := w - rx - 7.0
+	var rx := div_x + 6.0
+	var rw := w - rx - 8.0
 
 	if _active:
-		var hz_str := "%.1f Hz" % _freq_hz
-		draw_string(_font_mono, Vector2(rx, 14.5), hz_str, HORIZONTAL_ALIGNMENT_LEFT, rw * 0.65, 11, Color(0.90, 0.96, 1.0, 0.96))
+		var hz_str := ("%.0fHz" % _freq_hz) if rw < 66.0 else (("%.1fHz" % _freq_hz) if rw < 84.0 else ("%.1f Hz" % _freq_hz))
+		var hz_fs := 9 if rw < 72.0 else 10
+		draw_string(_font_mono, Vector2(rx, 14.5), hz_str, HORIZONTAL_ALIGNMENT_LEFT, rw * 0.62, hz_fs, Color(0.90, 0.96, 1.0, 0.96))
 
 		if _midi_recording and not _midi_rec_badge.is_empty():
-			draw_string(_font_mono, Vector2(rx, 14.5), _midi_rec_badge, HORIZONTAL_ALIGNMENT_RIGHT, rw, 10, Color(1.0, 0.42, 0.52, 0.85 + pulse * 0.15))
+			draw_string(_font_mono, Vector2(rx, 14.5), _midi_rec_badge, HORIZONTAL_ALIGNMENT_RIGHT, rw - 4.0, 9, Color(1.0, 0.42, 0.52, 0.85 + pulse * 0.15))
 		else:
 			var rounded_c := int(round(_cents))
 			var cents_str := "0¢" if rounded_c == 0 else ("%+d¢" % rounded_c)
-			if _voice_count > 1:
+			if _voice_count > 1 and rw >= 82.0:
 				cents_str = "%s %dV" % [cents_str, _voice_count]
-			draw_string(_font_mono, Vector2(rx, 14.5), cents_str, HORIZONTAL_ALIGNMENT_RIGHT, rw, 10, tune_col)
+			draw_string(_font_mono, Vector2(rx, 14.5), cents_str, HORIZONTAL_ALIGNMENT_RIGHT, rw - 4.0, hz_fs, tune_col)
 	else:
 		var status_col := Color(1.0, 0.44, 0.54, 0.85 + pulse * 0.15) if _midi_recording else Color(0.62, 0.74, 0.90, 0.78)
-		draw_string(_font_mono, Vector2(rx, 14.5), _idle_status, HORIZONTAL_ALIGNMENT_LEFT, rw, 10, status_col)
+		var disp_idle := "TUNER" if (rw < 76.0 and _idle_status == "CHROMATIC TUNER") else _idle_status
+		draw_string(_font_mono, Vector2(rx, 14.5), disp_idle, HORIZONTAL_ALIGNMENT_LEFT, rw - 6.0, 9 if rw < 76.0 else 10, status_col)
 
 	# 4. Real-Time Chromatic Cents Bar (-50¢ to +50¢)
 	var bar_y := 24.5

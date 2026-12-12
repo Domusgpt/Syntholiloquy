@@ -1,4 +1,4 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=34 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Texture2D" path="res://assets/backgrounds/neon_void_bg.png" id="2_bg"]
@@ -27,6 +27,13 @@
 [ext_resource type="Script" path="res://scripts/launch_playfield.gd" id="25_launch_playfield"]
 [ext_resource type="Script" path="res://scripts/stem_exporter.gd" id="26_stem_exporter"]
 [ext_resource type="Script" path="res://scripts/master_limiter_meter.gd" id="27_lim_meter"]
+[ext_resource type="Script" path="res://scripts/generative_particle_visualizer.gd" id="28_gen_particles"]
+[ext_resource type="Script" path="res://scripts/mic_audio_analyzer.gd" id="29_mic_analyzer"]
+[ext_resource type="Script" path="res://scripts/spectrum_eq_bar.gd" id="30_eq_bar"]
+[ext_resource type="Script" path="res://scripts/master_comp_meter.gd" id="31_comp_meter"]
+[ext_resource type="Script" path="res://scripts/midi_input_manager.gd" id="32_midi_in"]
+[ext_resource type="Script" path="res://scripts/chord_memory_engine.gd" id="33_chord_mem"]
+[ext_resource type="Script" path="res://scripts/llm_bridge.gd" id="34_llm_bridge"]
 
 [node name="Main" type="Control" groups=["pf_scene"]]
 layout_mode = 3
@@ -58,6 +65,16 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("21_swarm")
+
+[node name="GenerativeParticles" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("28_gen_particles")
 
 [node name="SpectrumVisualizer" type="Control" parent="."]
 layout_mode = 1
@@ -146,6 +163,9 @@ script = ExtResource("24_launch_engine")
 [node name="MidiRecorder" type="Node" parent="."]
 script = ExtResource("14_midi")
 
+[node name="MidiInputManager" type="Node" parent="."]
+script = ExtResource("32_midi_in")
+
 [node name="StemExporter" type="Node" parent="."]
 script = ExtResource("26_stem_exporter")
 
@@ -154,6 +174,15 @@ script = ExtResource("8_gyro")
 
 [node name="AirThereminTracker" type="Node" parent="."]
 script = ExtResource("23_air_theremin")
+
+[node name="MicAudioAnalyzer" type="Node" parent="."]
+script = ExtResource("29_mic_analyzer")
+
+[node name="ChordMemoryEngine" type="Node" parent="."]
+script = ExtResource("33_chord_mem")
+
+[node name="LlmBridge" type="Node" parent="."]
+script = ExtResource("34_llm_bridge")
 
 [node name="UiClickPlayer" type="AudioStreamPlayer" parent="."]
 stream = ExtResource("10_click")
@@ -189,7 +218,7 @@ mouse_filter = 0
 
 [node name="TopHBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/TopPanel"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 alignment = 1
 
 [node name="TitleLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox"]
@@ -227,7 +256,7 @@ text = "LAUNCH"
 [node name="ChromaticTuner" type="Control" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox"]
 custom_minimum_size = Vector2(156, 34)
 layout_mode = 2
-mouse_filter = 2
+mouse_filter = 0
 script = ExtResource("13_tuner")
 
 [node name="SpacerL" type="Control" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox"]
@@ -319,7 +348,7 @@ mouse_filter = 2
 
 [node name="ToggleBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 
 [node name="HarpBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox"]
 layout_mode = 2
@@ -383,6 +412,18 @@ focus_mode = 0
 tooltip_text = "Recenter Gyroscope & Modulators"
 text = "ZERO"
 
+[node name="MicBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Live Microphone Sync (Auto-Detect Key, Scale & BPM)"
+text = "MIC"
+
+[node name="MidiInBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Open External Hardware MIDI Input Drawer (F7)"
+text = "MIDI IN"
+
 [node name="UiSizeBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/TopPanel/TopHBox/ToggleBox"]
 layout_mode = 2
 focus_mode = 0
@@ -394,71 +435,153 @@ visible = false
 layout_mode = 2
 mouse_filter = 0
 
-[node name="XyBarHBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/XyBarPanel"]
+[node name="XyBarVBox" type="VBoxContainer" parent="HudLayer/HudRoot/MainVBox/XyBarPanel"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
+
+[node name="XyBarHBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
 alignment = 1
 
-[node name="XAxisLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="XyModeAxesBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Map X and Y Axes to Individual Synth Parameters"
+text = "AXES"
+
+[node name="XyModeMorphBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Morph Smoothly Between Two Sound Bank Presets (State A <-> State B)"
+text = "MORPH A/B"
+
+[node name="XAxisLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 text = "X-AXIS"
 
-[node name="XAxisOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
-custom_minimum_size = Vector2(142, 0)
+[node name="XAxisOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+custom_minimum_size = Vector2(138, 0)
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Select Synth Parameter for Horizontal X-Axis"
 
-[node name="XValLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
-custom_minimum_size = Vector2(58, 0)
+[node name="XValLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
 text = "---"
 horizontal_alignment = 1
 
-[node name="SwapAxesBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="SwapAxesBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Swap X and Y Axis Parameters"
 text = "X↔Y"
 
-[node name="YAxisLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="YAxisLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 text = "Y-AXIS"
 
-[node name="YAxisOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
-custom_minimum_size = Vector2(142, 0)
+[node name="YAxisOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+custom_minimum_size = Vector2(138, 0)
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Select Synth Parameter for Vertical Y-Axis"
 
-[node name="YValLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
-custom_minimum_size = Vector2(58, 0)
+[node name="YValLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+custom_minimum_size = Vector2(54, 0)
 layout_mode = 2
 text = "---"
 horizontal_alignment = 1
 
-[node name="XyBarSpacer" type="Control" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="MorphALbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+layout_mode = 2
+text = "A"
+
+[node name="MorphAOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+custom_minimum_size = Vector2(154, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Select Sound Bank Preset for State A (Left Edge, 0%)"
+fit_to_longest_item = false
+
+[node name="MorphSwapBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Swap State A and State B Presets"
+text = "A<>B"
+
+[node name="MorphBLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+layout_mode = 2
+text = "B"
+
+[node name="MorphBOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+custom_minimum_size = Vector2(154, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Select Sound Bank Preset for State B (Right Edge, 100%)"
+fit_to_longest_item = false
+
+[node name="MorphPctLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+custom_minimum_size = Vector2(90, 0)
+layout_mode = 2
+text = "50% / 50%"
+horizontal_alignment = 1
+
+[node name="MorphYLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+layout_mode = 2
+text = "Y"
+
+[node name="MorphYOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+custom_minimum_size = Vector2(114, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Select Vertical Y-Axis Expression / Macro Control"
+fit_to_longest_item = false
+
+[node name="MorphAuditionBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+visible = false
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Continuous Audition Chord While Sculpting A <-> B Morph"
+text = "AUDITION"
+
+[node name="XyBarSpacer" type="Control" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="PuckCountLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
-custom_minimum_size = Vector2(68, 0)
+[node name="PuckCountLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
+custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 text = "0 NODES"
 horizontal_alignment = 2
 
-[node name="XyLatchBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="XyLatchBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Latch / Hold Pucks in Place When Lifted"
 text = "LATCH"
 
-[node name="XyClearBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarHBox"]
+[node name="XyClearBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox/XyBarHBox"]
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Clear All Latched Pucks & Reset Morph"
 text = "CLEAR"
+
+[node name="XyBarRow2" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/XyBarPanel/XyBarVBox"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 6
+alignment = 1
 
 [node name="PlayfieldSpacer" type="Control" parent="HudLayer/HudRoot/MainVBox"]
 layout_mode = 2
@@ -489,7 +612,14 @@ mouse_filter = 0
 
 [node name="BottomStack" type="VBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel"]
 layout_mode = 2
-theme_override_constants/separation = 0
+theme_override_constants/separation = 5
+
+[node name="SpectrumEqBar" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack"]
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+script = ExtResource("30_eq_bar")
 
 [node name="SynthRackVBox" type="VBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack"]
 layout_mode = 2
@@ -658,6 +788,13 @@ focus_mode = 0
 tooltip_text = "Open Full Sound Bank Browser & Custom Patch Creator"
 text = "BROWSE"
 
+[node name="AiBridgeBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow"]
+custom_minimum_size = Vector2(82, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Open AI / LLM Control Bridge (JSON Schema, Live Commands & Preset Creator)"
+text = "AI BRIDGE"
+
 [node name="BankDescLabel" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow"]
 layout_mode = 2
 size_flags_horizontal = 3
@@ -694,6 +831,13 @@ layout_mode = 2
 focus_mode = 0
 tooltip_text = "Cycle Background Particle Swarm Mode (Swirl / Attract / Repel / Off)"
 text = "SWARM: SWIRL"
+
+[node name="GenParticlesBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow"]
+custom_minimum_size = Vector2(104, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Cycle Generative Particle Visualizer (Nebula Swirl / Vortex Pulse / Starburst / Off)"
+text = "GEN: NEBULA"
 
 [node name="VizModeBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageMain/BankThemeRow"]
 custom_minimum_size = Vector2(92, 0)
@@ -883,7 +1027,7 @@ theme_override_constants/separation = 5
 
 [node name="ArpTopRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
 alignment = 1
 
 [node name="ArpModeLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
@@ -892,22 +1036,9 @@ text = "ARP"
 
 [node name="ArpModeBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 
 [node name="ArpSep1" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-
-[node name="ArpRateLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
-layout_mode = 2
-text = "RATE"
-
-[node name="ArpRateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="ArpSep2" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
@@ -918,20 +1049,47 @@ text = "SPAN"
 
 [node name="ArpOctBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 
-[node name="ArpSep3" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
+[node name="ArpLatchBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Latch / Hold Arpeggiator Pattern After Releasing Keys or MIDI Chord"
+text = "LATCH"
+
+[node name="ArpClockRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp"]
+layout_mode = 2
+theme_override_constants/separation = 6
+alignment = 1
+
+[node name="ArpRateLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
+layout_mode = 2
+text = "DIV"
+
+[node name="ArpRateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="ArpGateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
+custom_minimum_size = Vector2(142, 0)
+layout_mode = 2
+
+[node name="ArpSwingBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
+custom_minimum_size = Vector2(142, 0)
+layout_mode = 2
+
+[node name="ArpSep2" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="ChordLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
+[node name="ChordLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
 layout_mode = 2
 text = "CHORD"
 
-[node name="ChordBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpTopRow"]
+[node name="ChordBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpClockRow"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 3
 
 [node name="ArpRhythmRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp"]
 layout_mode = 2
@@ -968,10 +1126,6 @@ custom_minimum_size = Vector2(300, 28)
 layout_mode = 2
 size_flags_horizontal = 3
 script = ExtResource("22_arp_grid")
-
-[node name="ArpGateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp/ArpRhythmRow"]
-custom_minimum_size = Vector2(148, 0)
-layout_mode = 2
 
 [node name="ProgRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageArp"]
 layout_mode = 2
@@ -1251,6 +1405,39 @@ layout_mode = 2
 text = "Q: 18%"
 horizontal_alignment = 2
 
+[node name="BusCompRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="BusCompLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow"]
+layout_mode = 2
+text = "BUS COMP"
+
+[node name="BusCompToggleBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Master Bus Compressor (Glues Synth, Bass, Pads & Beat Pad Drums)"
+text = "COMP ON"
+
+[node name="BusCompPresetOption" type="OptionButton" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow"]
+custom_minimum_size = Vector2(104, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Master Bus Compressor Presets (OFF / GLUE / PUNCH / WARM PAD / CRUSH)"
+fit_to_longest_item = false
+
+[node name="BusCompSlidersBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="MasterCompMeter" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx/BusCompRow"]
+custom_minimum_size = Vector2(210, 34)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("31_comp_meter")
+
 [node name="MasterOutRow" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SynthRackVBox/Row2Stack/PageFx"]
 layout_mode = 2
 theme_override_constants/separation = 8
@@ -1436,6 +1623,38 @@ focus_mode = 0
 tooltip_text = "Clear All Sequencer Steps"
 text = "CLR ALL"
 
+[node name="SeqRow2" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="SeqDivLbl" type="Label" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+layout_mode = 2
+text = "DIV"
+
+[node name="SeqRateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="SeqGateBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+
+[node name="SeqSwingBox" type="HBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+
+[node name="SeqRow2Sep" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="SeqMidiModeBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/SeqRackVBox/SeqRow2"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Cycle Live MIDI IN Integration: REC (Overdub Only) / XPOSE (Live Transpose vs C3) / TRIG (Retrigger & Transpose Sequence from MIDI Keys)"
+text = "MIDI:REC"
+
 [node name="LaunchRackVBox" type="VBoxContainer" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack"]
 visible = false
 layout_mode = 2
@@ -1465,6 +1684,12 @@ layout_mode = 2
 focus_mode = 0
 tooltip_text = "Program & Customize Launch Pads (Chord, Progression, Loop, Color, Capture)"
 text = "EDIT PADS"
+
+[node name="LaunchSyncMemBtn" type="Button" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Sync Top 8 Launch Pads from Active Chord Memory Bank"
+text = "SYNC MEM"
 
 [node name="LaunchSep1" type="Control" parent="HudLayer/HudRoot/MainVBox/BottomPanel/BottomStack/LaunchRackVBox/LaunchRow1"]
 layout_mode = 2

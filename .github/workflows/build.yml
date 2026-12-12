@@ -33,6 +33,7 @@ env:
   GODOT_VERSION: 4.5.2
   GODOT_RELEASE: 4.5.2-stable
   HF_SPACE: gen-rl-millz/Syntholiloquy
+  HF_AI_SPACE: gen-rl-millz/syntholiloquy-ai
   RELEASE_CERT_SHA256: 7f795abb042e1d71a4e60c5a110b7997b7dff6780311ccad7d2d3dead336d980
 
 jobs:
@@ -78,6 +79,20 @@ jobs:
           $G --headless --path . --import >/dev/null 2>&1 || true
           $G --headless --path . --import
           $G --headless --path . -s res://tests/run_tests.gd
+
+  ai-proxy:
+    name: AI proxy tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/ai-proxy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests
 
   web:
     needs: test
@@ -206,7 +221,7 @@ jobs:
 
   deploy-space:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [web, android]
+    needs: [web, android, ai-proxy]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -231,3 +246,7 @@ jobs:
             echo "::warning title=APK not deployed::APK is not release-signed; the Space keeps its current APK."
           fi
           hf upload "$HF_SPACE" site . --repo-type space --commit-message "Deploy ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
+          # The AI service Space (its HF_TOKEN secret is set once, in the Space settings).
+          hf upload "$HF_AI_SPACE" deploy/ai-proxy . --repo-type space \
+            --include "Dockerfile" --include "README.md" --include "app.py" --include "schema.json" --include "requirements.txt" \
+            --commit-message "Deploy ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"

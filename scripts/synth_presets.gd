@@ -15,6 +15,12 @@ enum ScaleMode {
 	MINOR = 2,
 	MAJOR = 3,
 	PHRYGIAN = 4,
+	DORIAN = 5,
+	MIXOLYDIAN = 6,
+	LYDIAN = 7,
+	HARMONIC_MINOR = 8,
+	WHOLE_TONE = 9,
+	BLUES = 10,
 }
 
 enum FilterMode {
@@ -38,13 +44,17 @@ enum ArpMode {
 	CONVERGENT = 4,
 	CHORD_STAB = 5,
 	GENERATIVE = 6,
+	DIVERGENT = 7,
+	ORDER = 8,
 }
 
 enum ArpRate {
-	QUARTER = 0,    # 1/4
-	EIGHTH = 1,     # 1/8
-	SIXTEENTH = 2,  # 1/16
-	THIRTYSECOND = 3, # 1/32
+	QUARTER = 0,           # 1/4
+	EIGHTH = 1,            # 1/8
+	EIGHTH_TRIPLET = 2,    # 1/8T
+	SIXTEENTH = 3,         # 1/16
+	SIXTEENTH_TRIPLET = 4, # 1/16T
+	THIRTYSECOND = 5,      # 1/32
 }
 
 enum ReverbPreset {
@@ -56,12 +66,19 @@ enum ReverbPreset {
 }
 
 const WAVEFORM_NAMES := ["SINE", "TRI", "SAW", "SQR", "FM"]
-const SCALE_NAMES := ["FREE", "PENTA", "MIN", "MAJ", "PHRYG"]
+const SCALE_NAMES := [
+	"FREE", "PENTA", "MIN", "MAJ", "PHRYG",
+	"DORIAN", "MIXO", "LYDIAN", "HARM MIN", "WHOLE", "BLUES",
+]
+const SCALE_FULL_NAMES := [
+	"Free (Chromatic)", "Pentatonic", "Minor (Aeolian)", "Major (Ionian)", "Phrygian",
+	"Dorian", "Mixolydian", "Lydian", "Harmonic Minor", "Whole Tone", "Blues",
+]
 const FILTER_NAMES := ["LP", "BP", "HP"]
 const CHORD_NAMES := ["OFF", "PWR", "TRIAD", "7TH"]
-const ARP_MODE_NAMES := ["UP", "DOWN", "UP-DN", "RAND", "CONV", "STAB", "GEN"]
-const ARP_RATE_NAMES := ["1/4", "1/8", "1/16", "1/32"]
-const ARP_RATE_DIVS := [1.0, 2.0, 4.0, 8.0]  # steps per quarter-note beat
+const ARP_MODE_NAMES := ["UP", "DN", "U-D", "RND", "CNV", "STB", "GEN", "DIV", "ORD"]
+const ARP_RATE_NAMES := ["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
+const ARP_RATE_DIVS := [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]  # steps per quarter-note beat
 const NOTE_NAMES := ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 # Programmable Arpeggiator Rhythm/Gate Step Presets (0=REST, 1=PLAY, 2=ACCENT, 3=TIE)
@@ -246,12 +263,14 @@ const LFO_PRESETS := [
 ]
 
 const ARP_MODULE_PRESETS := [
-	{"name": "ARP: OFF", "arp_on": false, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": false, "prog": 0},
-	{"name": "CLASSIC 16", "arp_on": true, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": false, "prog": 0},
-	{"name": "SYNTHWAVE", "arp_on": true, "mode": ArpMode.UP_DOWN, "rate": ArpRate.EIGHTH, "oct": 2, "rhythm": 1, "chord": ChordMode.POWER, "smart": false, "prog": 0},
-	{"name": "TRANCE GATE", "arp_on": true, "mode": ArpMode.CHORD_STAB, "rate": ArpRate.SIXTEENTH, "oct": 1, "rhythm": 2, "chord": ChordMode.TRIAD, "smart": false, "prog": 0},
-	{"name": "GEN AI", "arp_on": true, "mode": ArpMode.GENERATIVE, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 4, "chord": ChordMode.SEVENTH, "smart": false, "prog": 0},
-	{"name": "1-TCH CHORD", "arp_on": false, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": true, "prog": 4},
+	{"name": "ARP: OFF", "arp_on": false, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": false, "prog": 0, "swing": 0.0, "gate": 0.72},
+	{"name": "CLASSIC 16", "arp_on": true, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": false, "prog": 0, "swing": 0.0, "gate": 0.72},
+	{"name": "SYNTHWAVE", "arp_on": true, "mode": ArpMode.UP_DOWN, "rate": ArpRate.EIGHTH, "oct": 2, "rhythm": 1, "chord": ChordMode.POWER, "smart": false, "prog": 0, "swing": 0.10, "gate": 0.64},
+	{"name": "TRIPLET 8T", "arp_on": true, "mode": ArpMode.DIVERGENT, "rate": ArpRate.EIGHTH_TRIPLET, "oct": 2, "rhythm": 0, "chord": ChordMode.TRIAD, "smart": false, "prog": 0, "swing": 0.0, "gate": 0.70},
+	{"name": "SHUFFLE 16", "arp_on": true, "mode": ArpMode.CONVERGENT, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 1, "chord": ChordMode.SEVENTH, "smart": false, "prog": 0, "swing": 0.22, "gate": 0.58},
+	{"name": "TRANCE GATE", "arp_on": true, "mode": ArpMode.CHORD_STAB, "rate": ArpRate.SIXTEENTH, "oct": 1, "rhythm": 2, "chord": ChordMode.TRIAD, "smart": false, "prog": 0, "swing": 0.0, "gate": 0.68},
+	{"name": "GEN AI", "arp_on": true, "mode": ArpMode.GENERATIVE, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 4, "chord": ChordMode.SEVENTH, "smart": false, "prog": 0, "swing": 0.08, "gate": 0.64},
+	{"name": "1-TCH CHORD", "arp_on": false, "mode": ArpMode.UP, "rate": ArpRate.SIXTEENTH, "oct": 2, "rhythm": 0, "chord": ChordMode.OFF, "smart": true, "prog": 4, "swing": 0.0, "gate": 0.72},
 ]
 
 const DELAY_PRESETS := [
@@ -292,13 +311,21 @@ const SPATIAL_PRESETS := [
 	{"name": "MONO", "x": 0.0, "z": 0.0, "width": 0.0, "auto": false},
 ]
 
+const BUS_COMP_PRESETS := [
+	{"name": "COMP: OFF", "enabled": false, "thresh_db": -12.0, "ratio": 2.5, "attack_ms": 12.0, "release_ms": 120.0, "makeup_db": 0.0},
+	{"name": "GLUE", "enabled": true, "thresh_db": -12.0, "ratio": 2.5, "attack_ms": 12.0, "release_ms": 120.0, "makeup_db": 2.0},
+	{"name": "PUNCH", "enabled": true, "thresh_db": -16.0, "ratio": 4.0, "attack_ms": 22.0, "release_ms": 85.0, "makeup_db": 4.5},
+	{"name": "WARM PAD", "enabled": true, "thresh_db": -18.0, "ratio": 2.0, "attack_ms": 6.0, "release_ms": 240.0, "makeup_db": 3.0},
+	{"name": "CRUSH", "enabled": true, "thresh_db": -26.0, "ratio": 8.0, "attack_ms": 1.5, "release_ms": 60.0, "makeup_db": 9.0},
+]
+
 const MASTER_OUT_PRESETS := [
 	{"name": "MSTR: OFF", "limiter": false, "tube": 0.0, "gain_db": 0.0, "ceil_db": -0.3},
 	{"name": "CLEAN SAFE", "limiter": true, "tube": 0.0, "gain_db": 0.0, "ceil_db": -0.3},
-	{"name": "WARM TUBE", "limiter": true, "tube": 0.28, "gain_db": 2.0, "ceil_db": -0.3},
-	{"name": "PUNCHY MIX", "limiter": true, "tube": 0.48, "gain_db": 4.5, "ceil_db": -0.2},
-	{"name": "HOT DRIVE", "limiter": true, "tube": 0.78, "gain_db": 7.5, "ceil_db": -0.1},
-	{"name": "LO-FI CRUSH", "limiter": true, "tube": 1.0, "gain_db": 9.0, "ceil_db": -1.5},
+	{"name": "WARM TUBE", "limiter": true, "tube": 0.24, "gain_db": 1.5, "ceil_db": -0.3},
+	{"name": "PUNCHY MIX", "limiter": true, "tube": 0.44, "gain_db": 3.5, "ceil_db": -0.2},
+	{"name": "HOT DRIVE", "limiter": true, "tube": 0.72, "gain_db": 6.5, "ceil_db": -0.1},
+	{"name": "LO-FI CRUSH", "limiter": true, "tube": 0.96, "gain_db": 8.0, "ceil_db": -1.5},
 ]
 
 const SCALE_INTERVALS := {
@@ -307,6 +334,12 @@ const SCALE_INTERVALS := {
 	ScaleMode.MINOR: [0, 2, 3, 5, 7, 8, 10],
 	ScaleMode.MAJOR: [0, 2, 4, 5, 7, 9, 11],
 	ScaleMode.PHRYGIAN: [0, 1, 3, 5, 7, 8, 10],
+	ScaleMode.DORIAN: [0, 2, 3, 5, 7, 9, 10],
+	ScaleMode.MIXOLYDIAN: [0, 2, 4, 5, 7, 9, 10],
+	ScaleMode.LYDIAN: [0, 2, 4, 6, 7, 9, 11],
+	ScaleMode.HARMONIC_MINOR: [0, 2, 3, 5, 7, 8, 11],
+	ScaleMode.WHOLE_TONE: [0, 2, 4, 6, 8, 10],
+	ScaleMode.BLUES: [0, 3, 5, 6, 7, 10],
 }
 
 # Two-octave playfield span starting at C3 (MIDI 48) when octave == 0
@@ -322,26 +355,27 @@ const PRESETS := [
 		"scale_mode": ScaleMode.FREE,
 		"octave": 0,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.18,
-		"filter_env": 0.15,
-		"sub_level": 0.15,
-		"detune": 0.12,
-		"overdrive": 0.14,
+		"filter_cutoff": 0.78,
+		"filter_res": 0.16,
+		"filter_env": 0.18,
+		"sub_level": 0.18,
+		"detune": 0.16,
+		"overdrive": 0.12,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.28,
-		"reverb_mix": 0.35,
+		"chorus_mix": 0.32,
+		"reverb_mix": 0.40,
 		"reverb_preset": ReverbPreset.COSMIC,
 		"echo_enabled": true,
-		"echo_mix": 0.52,
+		"echo_mix": 0.46,
 		"echo_time": 0.34,
-		"echo_feedback": 0.54,
-		"lfo_depth": 0.25,
+		"echo_feedback": 0.50,
+		"lfo_depth": 0.22,
 		"lfo_rate": 5.2,
-		"glide": 0.45,
-		"attack": 0.03,
-		"decay": 0.22,
-		"sustain": 0.85,
-		"release": 0.24,
+		"glide": 0.44,
+		"attack": 0.028,
+		"decay": 0.24,
+		"sustain": 0.86,
+		"release": 0.28,
 		"chord_mode": ChordMode.OFF,
 		"arp_enabled": false,
 		"arp_mode": ArpMode.UP,
@@ -358,25 +392,26 @@ const PRESETS := [
 		"scale_mode": ScaleMode.PHRYGIAN,
 		"octave": -1,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.72,
-		"filter_env": 0.58,
-		"sub_level": 0.42,
-		"detune": 0.18,
-		"overdrive": 0.62,
+		"filter_cutoff": 0.42,
+		"filter_res": 0.68,
+		"filter_env": 0.62,
+		"sub_level": 0.46,
+		"detune": 0.16,
+		"overdrive": 0.52,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.12,
+		"chorus_mix": 0.14,
 		"reverb_mix": 0.14,
 		"reverb_preset": ReverbPreset.ROOM,
 		"echo_enabled": true,
-		"echo_mix": 0.28,
+		"echo_mix": 0.26,
 		"echo_time": 0.22,
-		"echo_feedback": 0.38,
-		"lfo_depth": 0.62,
+		"echo_feedback": 0.36,
+		"lfo_depth": 0.54,
 		"lfo_rate": 4.0,
-		"glide": 0.25,
+		"glide": 0.26,
 		"attack": 0.008,
 		"decay": 0.18,
-		"sustain": 0.55,
+		"sustain": 0.56,
 		"release": 0.12,
 		"chord_mode": ChordMode.OFF,
 		"arp_enabled": false,
@@ -394,26 +429,27 @@ const PRESETS := [
 		"scale_mode": ScaleMode.MINOR,
 		"octave": 0,
 		"filter_mode": FilterMode.BANDPASS,
-		"filter_res": 0.25,
-		"filter_env": 0.22,
-		"sub_level": 0.20,
-		"detune": 0.42,
-		"overdrive": 0.20,
+		"filter_cutoff": 0.56,
+		"filter_res": 0.24,
+		"filter_env": 0.24,
+		"sub_level": 0.22,
+		"detune": 0.44,
+		"overdrive": 0.16,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.55,
-		"reverb_mix": 0.65,
+		"chorus_mix": 0.58,
+		"reverb_mix": 0.64,
 		"reverb_preset": ReverbPreset.CAVERN,
 		"echo_enabled": true,
-		"echo_mix": 0.62,
+		"echo_mix": 0.54,
 		"echo_time": 0.48,
-		"echo_feedback": 0.64,
-		"lfo_depth": 0.34,
+		"echo_feedback": 0.58,
+		"lfo_depth": 0.30,
 		"lfo_rate": 2.4,
-		"glide": 0.62,
-		"attack": 0.18,
+		"glide": 0.60,
+		"attack": 0.16,
 		"decay": 0.40,
 		"sustain": 0.88,
-		"release": 0.62,
+		"release": 0.64,
 		"chord_mode": ChordMode.TRIAD,
 		"arp_enabled": false,
 		"arp_mode": ArpMode.UP_DOWN,
@@ -430,20 +466,21 @@ const PRESETS := [
 		"scale_mode": ScaleMode.PENTATONIC,
 		"octave": 1,
 		"filter_mode": FilterMode.HIGHPASS,
-		"filter_res": 0.48,
-		"filter_env": 0.45,
-		"sub_level": 0.10,
-		"detune": 0.35,
-		"overdrive": 0.48,
-		"bitcrush": 0.22,
-		"chorus_mix": 0.25,
+		"filter_cutoff": 0.44,
+		"filter_res": 0.46,
+		"filter_env": 0.48,
+		"sub_level": 0.12,
+		"detune": 0.34,
+		"overdrive": 0.42,
+		"bitcrush": 0.20,
+		"chorus_mix": 0.26,
 		"reverb_mix": 0.28,
 		"reverb_preset": ReverbPreset.ROOM,
 		"echo_enabled": true,
-		"echo_mix": 0.54,
+		"echo_mix": 0.48,
 		"echo_time": 0.18,
-		"echo_feedback": 0.58,
-		"lfo_depth": 0.78,
+		"echo_feedback": 0.52,
+		"lfo_depth": 0.72,
 		"lfo_rate": 9.5,
 		"glide": 0.12,
 		"attack": 0.006,
@@ -466,26 +503,27 @@ const PRESETS := [
 		"scale_mode": ScaleMode.MINOR,
 		"octave": 0,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.38,
-		"filter_env": 0.42,
-		"sub_level": 0.35,
-		"detune": 0.74,
-		"overdrive": 0.42,
+		"filter_cutoff": 0.68,
+		"filter_res": 0.34,
+		"filter_env": 0.44,
+		"sub_level": 0.34,
+		"detune": 0.68,
+		"overdrive": 0.34,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.52,
+		"chorus_mix": 0.50,
 		"reverb_mix": 0.36,
 		"reverb_preset": ReverbPreset.HALL,
 		"echo_enabled": true,
-		"echo_mix": 0.38,
+		"echo_mix": 0.36,
 		"echo_time": 0.28,
-		"echo_feedback": 0.44,
-		"lfo_depth": 0.22,
+		"echo_feedback": 0.42,
+		"lfo_depth": 0.20,
 		"lfo_rate": 5.8,
 		"glide": 0.28,
 		"attack": 0.012,
 		"decay": 0.24,
 		"sustain": 0.80,
-		"release": 0.20,
+		"release": 0.22,
 		"chord_mode": ChordMode.POWER,
 		"arp_enabled": false,
 		"arp_mode": ArpMode.UP,
@@ -502,22 +540,23 @@ const PRESETS := [
 		"scale_mode": ScaleMode.MINOR,
 		"octave": -2,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.22,
-		"filter_env": 0.25,
-		"sub_level": 0.90,
-		"detune": 0.10,
-		"overdrive": 0.38,
+		"filter_cutoff": 0.42,
+		"filter_res": 0.20,
+		"filter_env": 0.26,
+		"sub_level": 0.88,
+		"detune": 0.08,
+		"overdrive": 0.32,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.05,
-		"reverb_mix": 0.06,
+		"chorus_mix": 0.04,
+		"reverb_mix": 0.05,
 		"reverb_preset": ReverbPreset.ROOM,
 		"echo_enabled": false,
-		"echo_mix": 0.12,
+		"echo_mix": 0.10,
 		"echo_time": 0.25,
-		"echo_feedback": 0.20,
-		"lfo_depth": 0.12,
+		"echo_feedback": 0.18,
+		"lfo_depth": 0.10,
 		"lfo_rate": 3.0,
-		"glide": 0.35,
+		"glide": 0.32,
 		"attack": 0.008,
 		"decay": 0.28,
 		"sustain": 0.88,
@@ -538,26 +577,27 @@ const PRESETS := [
 		"scale_mode": ScaleMode.PENTATONIC,
 		"octave": 0,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.44,
-		"filter_env": 0.72,
+		"filter_cutoff": 0.50,
+		"filter_res": 0.40,
+		"filter_env": 0.74,
 		"sub_level": 0.22,
-		"detune": 0.48,
-		"overdrive": 0.22,
+		"detune": 0.44,
+		"overdrive": 0.18,
 		"bitcrush": 0.0,
 		"chorus_mix": 0.36,
 		"reverb_mix": 0.42,
 		"reverb_preset": ReverbPreset.HALL,
 		"echo_enabled": true,
-		"echo_mix": 0.46,
+		"echo_mix": 0.44,
 		"echo_time": 0.26,
-		"echo_feedback": 0.48,
-		"lfo_depth": 0.16,
+		"echo_feedback": 0.46,
+		"lfo_depth": 0.14,
 		"lfo_rate": 4.5,
 		"glide": 0.05,
 		"attack": 0.005,
-		"decay": 0.15,
+		"decay": 0.16,
 		"sustain": 0.22,
-		"release": 0.16,
+		"release": 0.18,
 		"chord_mode": ChordMode.TRIAD,
 		"arp_enabled": true,
 		"arp_mode": ArpMode.UP_DOWN,
@@ -574,23 +614,24 @@ const PRESETS := [
 		"scale_mode": ScaleMode.MAJOR,
 		"octave": 0,
 		"filter_mode": FilterMode.LOWPASS,
-		"filter_res": 0.20,
+		"filter_cutoff": 0.56,
+		"filter_res": 0.18,
 		"filter_env": 0.28,
-		"sub_level": 0.28,
-		"detune": 0.68,
-		"overdrive": 0.14,
+		"sub_level": 0.26,
+		"detune": 0.66,
+		"overdrive": 0.12,
 		"bitcrush": 0.0,
-		"chorus_mix": 0.72,
-		"reverb_mix": 0.78,
+		"chorus_mix": 0.70,
+		"reverb_mix": 0.74,
 		"reverb_preset": ReverbPreset.COSMIC,
 		"echo_enabled": true,
-		"echo_mix": 0.56,
+		"echo_mix": 0.50,
 		"echo_time": 0.44,
-		"echo_feedback": 0.60,
-		"lfo_depth": 0.30,
+		"echo_feedback": 0.56,
+		"lfo_depth": 0.26,
 		"lfo_rate": 1.8,
-		"glide": 0.58,
-		"attack": 0.26,
+		"glide": 0.56,
+		"attack": 0.24,
 		"decay": 0.45,
 		"sustain": 0.86,
 		"release": 0.78,
@@ -618,17 +659,34 @@ static func get_reverb_preset(idx: int) -> Dictionary:
 	return REVERB_PRESETS[clampi(idx, 0, REVERB_PRESETS.size() - 1)]
 
 
+static func is_major_third_scale(scale_mode: int) -> bool:
+	return (
+		scale_mode == ScaleMode.MAJOR
+		or scale_mode == ScaleMode.MIXOLYDIAN
+		or scale_mode == ScaleMode.LYDIAN
+		or scale_mode == ScaleMode.WHOLE_TONE
+	)
+
+
 static func get_chord_semitones(chord_mode: int, scale_mode: int) -> Array[float]:
 	match chord_mode:
 		ChordMode.POWER:
 			return [0.0, 7.0]
 		ChordMode.TRIAD:
-			if scale_mode == ScaleMode.MAJOR:
+			if scale_mode == ScaleMode.WHOLE_TONE:
+				return [0.0, 4.0, 8.0]
+			if is_major_third_scale(scale_mode):
 				return [0.0, 4.0, 7.0]
 			return [0.0, 3.0, 7.0]
 		ChordMode.SEVENTH:
-			if scale_mode == ScaleMode.MAJOR:
+			if scale_mode == ScaleMode.WHOLE_TONE:
+				return [0.0, 4.0, 8.0, 10.0]
+			if scale_mode == ScaleMode.MIXOLYDIAN:
+				return [0.0, 4.0, 7.0, 10.0]
+			if scale_mode == ScaleMode.MAJOR or scale_mode == ScaleMode.LYDIAN:
 				return [0.0, 4.0, 7.0, 11.0]
+			if scale_mode == ScaleMode.HARMONIC_MINOR:
+				return [0.0, 3.0, 7.0, 11.0]
 			return [0.0, 3.0, 7.0, 10.0]
 		_:
 			return [0.0]
@@ -651,9 +709,47 @@ static func midi_to_note_name(midi: float) -> String:
 	return "%s%d" % [NOTE_NAMES[idx], oct]
 
 
-static func get_scale_notes(scale_mode: int, octave: int) -> Array[float]:
+static func note_name_to_midi(text: String, fallback_midi: float = 60.0) -> float:
+	var s := text.strip_edges().to_upper()
+	if s.is_empty():
+		return fallback_midi
+	if s.is_valid_float():
+		var val := float(s)
+		if val > 127.0:
+			return clampf(freq_to_midi(val), 12.0, 115.0)
+		return clampf(val, 12.0, 115.0)
+	var letter := s.substr(0, 1)
+	var base_pc := -1
+	match letter:
+		"C": base_pc = 0
+		"D": base_pc = 2
+		"E": base_pc = 4
+		"F": base_pc = 5
+		"G": base_pc = 7
+		"A": base_pc = 9
+		"B": base_pc = 11
+		_: return fallback_midi
+	var pos := 1
+	if pos < s.length():
+		var acc := s.substr(pos, 1)
+		if acc == "#" or acc == "♯":
+			base_pc += 1
+			pos += 1
+		elif acc == "B" or acc == "♭":
+			base_pc -= 1
+			pos += 1
+	var oct := 4
+	if pos < s.length():
+		var oct_str := s.substr(pos)
+		if oct_str.is_valid_int():
+			oct = int(oct_str)
+	return clampf(float((oct + 1) * 12 + base_pc), 12.0, 115.0)
+
+
+static func get_scale_notes(scale_mode: int, octave: int, root_semitone: int = 0) -> Array[float]:
 	var notes: Array[float] = []
-	var base := BASE_MIDI + float(octave) * 12.0
+	var root := posmod(root_semitone, 12)
+	var base := BASE_MIDI + float(octave) * 12.0 + float(root)
 	var intervals: Array = SCALE_INTERVALS.get(scale_mode, [])
 	if intervals.is_empty():
 		return notes
@@ -665,21 +761,45 @@ static func get_scale_notes(scale_mode: int, octave: int) -> Array[float]:
 	return notes
 
 
-static func norm_x_to_midi(norm_x: float, scale_mode: int, octave: int) -> float:
+static func norm_x_to_midi(norm_x: float, scale_mode: int, octave: int, root_semitone: int = 0) -> float:
 	var nx := clampf(norm_x, 0.0, 1.0)
-	var base := BASE_MIDI + float(octave) * 12.0
+	var root := posmod(root_semitone, 12)
+	var base := BASE_MIDI + float(octave) * 12.0 + float(root)
 	if scale_mode == ScaleMode.FREE:
 		return base + nx * SPAN_SEMITONES
-	var notes := get_scale_notes(scale_mode, octave)
+	var notes := get_scale_notes(scale_mode, octave, root)
 	if notes.is_empty():
 		return base + nx * SPAN_SEMITONES
 	var idx := clampi(int(round(nx * float(notes.size() - 1))), 0, notes.size() - 1)
 	return notes[idx]
 
 
-static func get_guide_positions(scale_mode: int, octave: int) -> Array[Dictionary]:
+static func snap_midi_to_scale(midi_note: float, scale_mode: int, root_semitone: int = 0) -> float:
+	if scale_mode == ScaleMode.FREE:
+		return clampf(midi_note, 12.0, 115.0)
+	var intervals: Array = SCALE_INTERVALS.get(scale_mode, [])
+	if intervals.is_empty():
+		return clampf(midi_note, 12.0, 115.0)
+	var root := posmod(root_semitone, 12)
+	var rounded := int(round(midi_note))
+	var rel := rounded - root
+	var oct_base := int(floor(float(rel) / 12.0)) * 12
+	var best_midi := float(rounded)
+	var best_dist := 999.0
+	for oct_off in [-12, 0, 12]:
+		for iv_var in intervals:
+			var cand := float(root + oct_base + oct_off + int(iv_var))
+			var d := absf(cand - midi_note)
+			if d < best_dist:
+				best_dist = d
+				best_midi = cand
+	return clampf(best_midi, 12.0, 115.0)
+
+
+static func get_guide_positions(scale_mode: int, octave: int, root_semitone: int = 0) -> Array[Dictionary]:
 	var guides: Array[Dictionary] = []
-	var base := BASE_MIDI + float(octave) * 12.0
+	var root := posmod(root_semitone, 12)
+	var base := BASE_MIDI + float(octave) * 12.0 + float(root)
 	if scale_mode == ScaleMode.FREE:
 		var markers := [0, 7, 12, 19, 24]
 		for m in markers:
@@ -691,7 +811,7 @@ static func get_guide_positions(scale_mode: int, octave: int) -> Array[Dictionar
 			})
 		return guides
 
-	var notes := get_scale_notes(scale_mode, octave)
+	var notes := get_scale_notes(scale_mode, octave, root)
 	var count := notes.size()
 	if count <= 1:
 		return guides
@@ -700,14 +820,15 @@ static func get_guide_positions(scale_mode: int, octave: int) -> Array[Dictionar
 		guides.append({
 			"norm_x": float(i) / float(count - 1),
 			"label": midi_to_note_name(midi),
-			"is_root": posmod(int(round(midi)), 12) == 0,
+			"is_root": posmod(int(round(midi)) - root, 12) == 0,
 		})
 	return guides
 
 
-static func get_harp_beams(scale_mode: int, octave: int) -> Array[Dictionary]:
+static func get_harp_beams(scale_mode: int, octave: int, root_semitone: int = 0) -> Array[Dictionary]:
 	var beams: Array[Dictionary] = []
-	var base := BASE_MIDI + float(octave) * 12.0
+	var root := posmod(root_semitone, 12)
+	var base := BASE_MIDI + float(octave) * 12.0 + float(root)
 	var midis: Array[float] = []
 
 	if scale_mode == ScaleMode.FREE:
@@ -716,10 +837,10 @@ static func get_harp_beams(scale_mode: int, octave: int) -> Array[Dictionary]:
 			midis.append(base + float(s))
 	elif scale_mode == ScaleMode.PENTATONIC:
 		# 11 beams spanning two full pentatonic octaves
-		midis = get_scale_notes(scale_mode, octave)
+		midis = get_scale_notes(scale_mode, octave, root)
 	else:
 		# 10 beams for 7-note scales (comfortable spacing on mobile & desktop)
-		var all_notes := get_scale_notes(scale_mode, octave)
+		var all_notes := get_scale_notes(scale_mode, octave, root)
 		var beam_count := mini(10, all_notes.size())
 		for i in range(beam_count):
 			midis.append(all_notes[i])
@@ -734,14 +855,15 @@ static func get_harp_beams(scale_mode: int, octave: int) -> Array[Dictionary]:
 			"norm_x": float(i) / float(count - 1),
 			"midi": midi,
 			"label": midi_to_note_name(midi),
-			"is_root": posmod(int(round(midi)), 12) == 0,
+			"is_root": posmod(int(round(midi)) - root, 12) == 0,
 		})
 	return beams
 
 
-static func get_harp_arp_notes(base_midi: float, scale_mode: int, arp_mode: int, arp_octaves: int, arp_enabled: bool) -> Array[float]:
+static func get_harp_arp_notes(base_midi: float, scale_mode: int, arp_mode: int, arp_octaves: int, arp_enabled: bool, root_semitone: int = 0) -> Array[float]:
 	var intervals: Array = SCALE_INTERVALS.get(scale_mode, [])
 	var chord_pool: Array[float] = [base_midi]
+	var root := posmod(root_semitone, 12)
 
 	if intervals.is_empty():
 		# FREE mode: lush minor/major triad + octave arpeggio
@@ -754,7 +876,7 @@ static func get_harp_arp_notes(base_midi: float, scale_mode: int, arp_mode: int,
 	else:
 		# Build diatonic scale tones above base_midi so every arpeggiated note stays strictly in scale
 		var base_int := int(round(base_midi))
-		var root_oct := int(floor(float(base_int) / 12.0)) * 12
+		var root_oct := int(floor(float(base_int - root) / 12.0)) * 12 + root
 		var scale_ladder: Array[float] = []
 		for oct_off in range(-1, 4):
 			for iv in intervals:

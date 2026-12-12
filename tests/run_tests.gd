@@ -56,6 +56,10 @@ func _run() -> void:
 	await _test_telemetry()
 	print("== AIR CAM (native camera path) ==")
 	await _test_air_cam()
+	print("== MIC SYNC (native capture path) ==")
+	await _test_mic_sync()
+	print("== ASK AI (patch client + schema sync) ==")
+	await _test_ai_client()
 	print("== main scene smoke (300 frames, no engine/script errors) ==")
 	await _test_main_scene()
 	print("\n%d passed, %d failed" % [_passes, _failures])
@@ -240,6 +244,219 @@ func _test_air_cam() -> void:
 	await process_frame
 
 
+## One 4096-sample loop (= the analyzer's transform length, so it repeats
+## seamlessly) of sines sitting exactly on analysis bins near `freqs_hz`.
+func _bin_tone(freqs_hz: Array, amp: float) -> AudioStreamWAV:
+	var n := 4096
+	var bin_hz := AudioServer.get_mix_rate() / float(n)
+	var bins: Array[int] = []
+	for f in freqs_hz:
+		bins.append(int(round(float(f) / bin_hz)))
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var v := 0.0
+		for b in bins:
+			v += sin(TAU * float(b) * float(i) / float(n))
+		data.encode_s16(i * 2, int(round(clampf(amp * v, -1.0, 1.0) * 32767.0)))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = int(AudioServer.get_mix_rate())
+	w.stereo = false
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	return w
+
+
+func _test_mic_sync() -> void:
+	var M := MicAudioAnalyzer
+	_check(ProjectSettings.get_setting_with_override_and_custom_features("audio/driver/enable_input", PackedStringArray(["android"])) == true, "project: audio input enabled for Android")
+	_check(not bool(ProjectSettings.get_setting_with_override("audio/driver/enable_input")), "project: audio input stays off elsewhere (web keeps getUserMedia)")
+
+	var mic: MicAudioAnalyzer = M.new()
+	root.add_child(mic)
+	mic.set_enabled(true)
+	_check(not mic.enabled and mic.status == M.Status.UNAVAILABLE, "desktop build without input: MIC reports unavailable instead of hanging")
+
+	# Calibration: one bin-centred sine through the real muted analysis bus.
+	var bin_hz := AudioServer.get_mix_rate() / float(M.FFT_SIZE)
+	var a5 := int(round(880.0 / bin_hz))
+	mic.enabled = true
+	mic._begin_native_capture(_bin_tone([880.0], 0.5))
+	var bus := AudioServer.get_bus_index(M.NATIVE_BUS_NAME)
+	_check(bus >= 0 and AudioServer.is_bus_mute(bus), "analysis bus exists and is muted (mic never audible)")
+	await create_timer(1.5).timeout
+	var k := a5 - mic._min_bin
+	# AnalyserNode scale for a bin-centred sine, amplitude 0.5: 20*log10(0.21*0.5) dB on -85..-15.
+	var expect := (20.0 * log(0.21 * 0.5) / log(10.0) - M.WEB_MIN_DB) / (M.WEB_MAX_DB - M.WEB_MIN_DB)
+	var got: float = mic._frame_mags[k]
+	_check(absf(got - expect) < 0.03, "calibrated to the browser analyser scale (%.3f vs %.3f)" % [got, expect])
+	var far := int(round(2400.0 / bin_hz)) - mic._min_bin
+	_check(mic._frame_mags[far] < 0.1, "no energy far from the tone (%.3f at 2.4 kHz)" % mic._frame_mags[far])
+
+	# Music-like input: an A major voicing with octave doubling (A dominant).
+	mic._reset_analysis_state()
+	mic._begin_native_capture(_bin_tone([220.0, 440.0, 880.0, 1760.0, 330.0, 660.0, 554.4], 0.1))
+	await create_timer(2.5).timeout
+	_check(mic.is_listening() and mic.has_signal and mic.mic_level > 0.05, "chord through native path reads as signal (level %.2f, %s)" % [mic.mic_level, mic.get_lock_badge_text()])
+	var best := 0
+	for p in range(12):
+		if mic._chroma_accum[p] > mic._chroma_accum[best]:
+			best = p
+	_check(best == 9, "chromagram peaks on A (pitch class %d)" % best)
+	var tel := root.get_node_or_null("AppTelemetry")
+	var saw_listen := false
+	if tel != null:
+		for ev: Dictionary in tel.get_recent_events():
+			if ev.get("name") == "mic_sync" and (ev.get("props", {}) as Dictionary).get("source") == "native":
+				saw_listen = true
+	_check(saw_listen, "mic_sync telemetry: native listening event")
+
+	# Digital silence (dead capture / OS privacy toggle) gives up after NATIVE_NO_INPUT_WAIT.
+	mic._begin_native_capture(_bin_tone([880.0], 0.0))
+	await create_timer(M.NATIVE_NO_INPUT_WAIT + 1.0).timeout
+	_check(not mic.enabled and mic.status == M.Status.UNAVAILABLE, "silent input falls back with a clear message")
+	_check(mic.get_node_or_null("NativeMicPlayer") == null or mic.get_node("NativeMicPlayer").is_queued_for_deletion(), "capture player released after fallback")
+
+	# Turning MIC off releases the capture.
+	mic.enabled = true
+	mic._begin_native_capture(_bin_tone([880.0], 0.5))
+	await create_timer(0.3).timeout
+	mic.set_enabled(false)
+	_check(mic.status == M.Status.OFF and not mic._native_active, "MIC off stops native capture")
+	mic.queue_free()
+	await process_frame
+
+
+## Minimal HTTP/1.1 server on 127.0.0.1 that answers queued responses, so the
+## real HTTPRequest path (headers, body, retries) runs without the network.
+class _FakeHttp extends RefCounted:
+	var server := TCPServer.new()
+	var port := 0
+	var responses: Array = []
+	var requests: Array[String] = []
+	var _conns: Array[StreamPeerTCP] = []
+	var _bufs := {}
+
+	func start() -> bool:
+		for p in range(18730, 18790):
+			if server.listen(p, "127.0.0.1") == OK:
+				port = p
+				return true
+		return false
+
+	func poll() -> void:
+		while server.is_connection_available():
+			_conns.append(server.take_connection())
+		for c: StreamPeerTCP in _conns.duplicate():
+			c.poll()
+			if c.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+				_conns.erase(c)
+				continue
+			var n := c.get_available_bytes()
+			if n <= 0:
+				continue
+			var id := c.get_instance_id()
+			var buf: String = str(_bufs.get(id, "")) + c.get_utf8_string(n)
+			_bufs[id] = buf
+			var hdr_end := buf.find("\r\n\r\n")
+			if hdr_end < 0:
+				continue
+			var clen := 0
+			for line in buf.substr(0, hdr_end).split("\r\n"):
+				if line.to_lower().begins_with("content-length:"):
+					clen = int(line.get_slice(":", 1).strip_edges())
+			if buf.length() - hdr_end - 4 < clen:
+				continue
+			requests.append(buf)
+			var r: Array = responses.pop_front() if not responses.is_empty() else [500, "text/plain", "no response queued"]
+			var body := str(r[2]).to_utf8_buffer()
+			var head := "HTTP/1.1 %d X\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [int(r[0]), str(r[1]), body.size()]
+			c.put_data(head.to_utf8_buffer())
+			c.put_data(body)
+			c.disconnect_from_host()
+			_conns.erase(c)
+			_bufs.erase(id)
+
+	func stop() -> void:
+		for c in _conns:
+			c.disconnect_from_host()
+		server.stop()
+
+
+func _ask_and_wait(client: AiPatchClient, fake: _FakeHttp, prompt: String, state: Dictionary) -> Dictionary:
+	var box: Array = []
+	var cb := func(res: Dictionary) -> void: box.append(res)
+	client.request_finished.connect(cb)
+	var started := client.ask(prompt, state)
+	var t0 := Time.get_ticks_msec()
+	while started and box.is_empty() and Time.get_ticks_msec() - t0 < 15000:
+		fake.poll()
+		await process_frame
+	client.request_finished.disconnect(cb)
+	return box[0] if not box.is_empty() else {"ok": false, "error_kind": "test_timeout"}
+
+
+func _test_ai_client() -> void:
+	var C := AiPatchClient
+	# Response parsing.
+	var ok_body := JSON.stringify({"ok": true, "say": "Dark bass.", "model": "m", "request_id": "r1",
+		"commands": [{"action": "setParams", "params": {"bpm": 131, "waveform": "SAW"}}]}).to_utf8_buffer()
+	var p_ok := C.parse_response(HTTPRequest.RESULT_SUCCESS, 200, ok_body)
+	_check(p_ok.ok and p_ok.say == "Dark bass." and (p_ok.commands as Array).size() == 1, "parse: success carries say + commands")
+	var p_wake := C.parse_response(HTTPRequest.RESULT_SUCCESS, 503, "<html>Space is starting</html>".to_utf8_buffer())
+	_check(not p_wake.ok and p_wake.error_kind == "waking" and p_wake.retryable, "parse: a booting Space's HTML 503 is retried")
+	var p_lim := C.parse_response(HTTPRequest.RESULT_SUCCESS, 429, JSON.stringify({"ok": false, "error": {"kind": "rate_limited", "message": "Too many requests"}}).to_utf8_buffer())
+	_check(not p_lim.ok and p_lim.error_kind == "rate_limited" and p_lim.message == "Too many requests" and not p_lim.retryable, "parse: service errors pass their kind and message through")
+	var p_empty := C.parse_response(HTTPRequest.RESULT_SUCCESS, 200, JSON.stringify({"ok": true, "commands": []}).to_utf8_buffer())
+	_check(not p_empty.ok, "parse: an empty command list is not a success")
+	_check(C.parse_response(HTTPRequest.RESULT_TIMEOUT, 0, PackedByteArray()).error_kind == "timeout", "parse: timeout")
+	_check(str(ProjectSettings.get_setting(C.SETTING)) == C.DEFAULT_ENDPOINT, "project: AI endpoint setting points at the AI Space")
+
+	# Real HTTPRequest against a local fake service: wake-up retry, then success.
+	var fake := _FakeHttp.new()
+	if not fake.start():
+		_check(false, "fake AI service could not listen on localhost")
+		return
+	var client: AiPatchClient = C.new()
+	root.add_child(client)
+	client.endpoint = "http://127.0.0.1:%d/v1/patch" % fake.port
+	client.retry_delay_s = 0.1
+	fake.responses = [[503, "text/html", "<html>Space is starting</html>"], [200, "application/json", ok_body.get_string_from_utf8()]]
+	var res := await _ask_and_wait(client, fake, "dark rolling bass", {"bpm": 118})
+	_check(res.get("ok", false) and int(res.get("attempts", 0)) == 2, "client: retries a waking service, then succeeds (%s)" % str(res.get("error_kind", "ok")))
+	var req: String = fake.requests[-1] if not fake.requests.is_empty() else ""
+	var req_body: Variant = JSON.parse_string(req.substr(req.find("\r\n\r\n") + 4))
+	_check(req.begins_with("POST /v1/patch") and req_body is Dictionary and req_body.prompt == "dark rolling bass" and int((req_body.state as Dictionary).bpm) == 118
+		and (req_body.client as Dictionary).version == ProjectSettings.get_setting("application/config/version"), "client: posts prompt, state and app version as JSON")
+	_check(req.to_lower().contains("content-type: application/json"), "client: JSON content type")
+	_check(not client.ask("", {}), "client: empty prompt is refused")
+
+	fake.responses = [[429, "application/json", JSON.stringify({"ok": false, "error": {"kind": "rate_limited", "message": "Too many requests"}})]]
+	var lim := await _ask_and_wait(client, fake, "pad", {})
+	_check(not lim.get("ok", true) and lim.get("error_kind") == "rate_limited" and int(lim.get("attempts", 0)) == 1, "client: rate limit is reported, not retried")
+
+	var tel := root.get_node_or_null("AppTelemetry")
+	var ai_events: Array = []
+	if tel != null:
+		for ev: Dictionary in tel.get_recent_events():
+			if ev.get("name") == "ai_request":
+				ai_events.append(ev)
+	_check(ai_events.size() >= 2 and bool((ai_events[0].props as Dictionary).ok) and not JSON.stringify(ai_events).contains("rolling bass"), "telemetry: ai_request events without the request text")
+	client.queue_free()
+	fake.stop()
+
+	# The proxy builds its prompt from a copy of the schema: it must match the app.
+	var bridge := LlmBridge.new()
+	var live := JSON.stringify(bridge.get_schema(), "  ", false) + "\n"
+	bridge.free()
+	var on_disk := FileAccess.get_file_as_string("res://deploy/ai-proxy/schema.json")
+	_check(live == on_disk, "AI proxy schema.json matches LlmBridge.get_schema() (re-run tools/ai/export_schema.gd)")
+	await process_frame
+
+
 func _test_main_scene() -> void:
 	var counter := _ErrorCounter.new()
 	OS.add_logger(counter)
@@ -252,5 +469,27 @@ func _test_main_scene() -> void:
 	_check(counter.errors.is_empty(), "no errors while running main scene" + ("" if counter.errors.is_empty() else ": " + "; ".join(counter.errors.slice(0, 5))))
 	var synth := scene.get_node_or_null("SynthEngine")
 	_check(synth != null and synth.get_audio_health().playing, "synth audio generator is playing")
+	var bridge := scene.get_node_or_null("LlmBridge") as LlmBridge
+	_check(bridge != null and bridge.get_llm_system_prompt().contains("window.SyntholiloquyLLM.executeCommand"), "AI bridge: system prompt names window.SyntholiloquyLLM")
+	_check(bridge != null and bridge.get_schema().get("name") == "SyntholiloquyLLM" and (bridge.get_schema().get("aliases", []) as Array).has("NeonWaveLLM"), "AI bridge: schema name + NeonWaveLLM alias")
+	var st_resp: Dictionary = bridge.execute_command({"action": "getState"}) if bridge != null else {}
+	_check(bool(st_resp.get("ok", false)) and st_resp.get("result") is Dictionary, "AI bridge: getState answers")
+	# ASK AI result → modal applies it through the bridge and shows it.
+	var modal: LlmBridgeModal = null
+	for child in scene.get_children():
+		if child is LlmBridgeModal:
+			modal = child
+	_check(modal != null and modal.get_node_or_null("AiPatchClient") is AiPatchClient, "AI BRIDGE modal owns the ASK AI client")
+	if modal != null and bridge != null:
+		modal._on_ai_finished({"ok": true, "say": "Test patch.", "ms": 1200, "commands": [
+			{"action": "setParams", "params": {"bpm": 131.0, "waveform": "SQR", "filter_cutoff": 0.27}},
+			{"action": "triggerChord", "notes": ["A2", "E3", "A3"], "duration_ms": 300, "velocity": 0.6, "strum_ms": 10}]})
+		var st2 := bridge.get_state()
+		_check(is_equal_approx(float(st2.bpm), 131.0) and str((st2.osc as Dictionary).waveform) == "SQR" and is_equal_approx(float((st2.filter as Dictionary).cutoff), 0.27), "ASK AI result is applied to the synth")
+		_check(modal._result_label.text.begins_with("AI: Test patch.") and modal._editor.text.contains("\"bpm\": 131"), "ASK AI shows what it applied")
+		modal._on_ai_finished({"ok": false, "error_kind": "upstream_auth", "message": "The AI service's inference token was rejected"})
+		_check(modal._result_label.text.contains("token was rejected"), "ASK AI shows service errors")
 	scene.queue_free()
 	await process_frame
+	# Let the audio thread drop the generators' playbacks before the process exits.
+	await create_timer(0.25).timeout

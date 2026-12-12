@@ -5,7 +5,7 @@ config_version=5
 
 config/name="Syntholiloquy"
 config/description="A gesture-driven neon synthesizer, drum machine, step sequencer and launch-pad workstation."
-config/version="1.1.0"
+config/version="1.2.0"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 boot_splash/bg_color=Color(0.0196078, 0.0156863, 0.0588235, 1)
@@ -17,6 +17,9 @@ config/icon="res://assets/branding/icon_512.png"
 
 driver/output_latency=25
 driver/output_latency.web=80
+; Mic Sync on Android uses AudioStreamMicrophone; the web build keeps its own
+; getUserMedia path, so input stays off there.
+driver/enable_input.android=true
 
 [autoload]
 
@@ -62,3 +65,7 @@ renderer/rendering_method.web="gl_compatibility"
 textures/canvas_textures/default_texture_filter=2
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_2d=0
+
+[syntholiloquy]
+
+ai/endpoint="https://gen-rl-millz-syntholiloquy-ai.hf.space/v1/patch"
