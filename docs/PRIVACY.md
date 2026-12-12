@@ -18,6 +18,7 @@ data off the device is **ASK AI**, and only when you use it (see below).
 | `mic_sync` | MIC sync state (`listening`, `off`, `denied`, `unavailable`) and source (`web` or `native`) |
 | `ai_bridge_used` | once per session, when the AI bridge first runs a command; whether the web API is active |
 | `ai_request` | an ASK AI request finished: success, time taken, number of commands, error kind, attempts. Never the request text |
+| `text_entry` | the touch text sheet opened or closed (`open`, `commit`, `close`, `cancel`), which field (`mood`, `ask ai`, …), `web` or `native`, and the number of characters. Never the text |
 | `file_exported` | file extension, size, where it was saved (`download`, `shared`, `app`, `user`) |
 | `app_paused`, `app_resumed`, `session_end` | lifecycle and session length |
 

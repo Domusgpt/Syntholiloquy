@@ -6,7 +6,7 @@ Newest entries at the bottom. All times are UTC.
 | --- | --- |
 | Branch | `claude/funny-goldberg-wize6z` |
 | Session | `session_01Uqrwab8w4dockVnf6sfhsS` (Claude Code, cloud) |
-| App version | 1.2.1 (Android versionCode 4) |
+| App version | 1.2.2 (Android versionCode 5) |
 | Engine | Godot 4.5.2-stable, GL Compatibility renderer |
 
 ## Track
@@ -18,8 +18,8 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
-| Headless test suite | done, 89/89 | `tests/run_tests.gd` |
-| Chromium end-to-end verifier | done, 33/33 (AIR CAM on a fake camera, MIC, ASK AI end to end) | `tools/verify/verify_web.mjs` |
+| Headless test suite | done, 112/112 | `tests/run_tests.gd` |
+| Chromium end-to-end verifier | done, 37/37 (AIR CAM on a fake camera, MIC, ASK AI end to end, typing on a phone) | `tools/verify/verify_web.mjs` |
 | CI: test, build, verify, release, Space deploy | green on GitHub (`1f13110`, run 49030965715) | `.github/workflows/build.yml` |
 | Web app live on a Hugging Face Space | **live 1.2.1** (`1f13110`), 33/33 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
 | Signed APK hosted | **live** on the Space (`download/`) | [DEPLOYMENT.md](DEPLOYMENT.md) |
@@ -28,6 +28,7 @@ Newest entries at the bottom. All times are UTC.
 | Upstream v2 merged (MIC, MIDI in, chord memory, tuner, AI bridge) | done (1.2.0) | `46bfc97`, `406b0bc` |
 | MIC sync in the Android app | done (1.2.0); needs on-device check | `scripts/mic_audio_analyzer.gd` |
 | MIC tempo + key accuracy (comb tempo, fps guard, key from note sets, sticky lock) | done, **live** (1.2.1) | `scripts/mic_audio_analyzer.gd` |
+| Typing into text fields on phones (text sheet above the keyboard) | done (1.2.2); needs a real-phone check | `app/touch_text_entry.gd`, `platform/web/shell.html` |
 | ASK AI: in-app prompt → open model → validated commands | done (1.2.0) | `scripts/ai_patch_client.gd`, `deploy/ai-proxy/` |
 | ASK AI service live with its own inference token | see 1.2.0 entry | https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
@@ -417,3 +418,72 @@ Checks:
   - One held D note for 24 s: no key, no tempo, synth untouched.
 - AI service `/health`: configured, three-model chain. Its token still
   expires 2026-12-13 03:09 UTC (see the 1.2.0 entry).
+
+## 2026-12-12 23:51 UTC · 1.2.2: typing into text fields on phones
+
+Owner report: "When I type nothing goes into the input bar."
+
+What was wrong:
+
+- With a mouse and keyboard (desktop browser) typing works; checked first.
+- On a phone it does not. The app's text fields (MOOD, ASK AI, preset
+  search and name, pad label, the AI JSON editor) are drawn by the engine
+  inside its canvas. In a mobile browser the engine routes text through a
+  hidden 1 px editable element that it re-focuses every 100 ms. Phone
+  keyboards type through composition and autocorrect, which that path
+  loses, and iOS opens no keyboard for it at all. (The engine's optional
+  "virtual keyboard" mode focuses a hidden input from its frame loop,
+  outside the tap, which iOS also ignores.)
+- On a phone held in landscape the keyboard also covers the lower half of
+  the screen, where the MOOD bar is, so you cannot see what you type.
+
+Fix (`app/touch_text_entry.gd`, new autoload, plus `#text-entry` in
+`platform/web/shell.html`):
+
+- A touch on any text field opens a text sheet pinned to the top of the
+  screen, above the keyboard: the field's name, ✕, the input, and an action
+  button named for what Enter does (MORPH, ASK, SAVE, SET, DONE).
+- Web: the input is a real HTML `<input>` / `<textarea>`, so the phone's
+  own keyboard, autocorrect, composition, paste and selection work.
+  Android app: the engine's own field in the same layout, sized in dp.
+- Typed text goes into the field live (`text_changed`, so preset search
+  filters as you type). Enter / the action button commits and submits the
+  field (`text_submitted`: MOOD morphs, ASK AI asks, a preset name saves);
+  a tap outside keeps the text without submitting; ✕ / Escape restores the
+  original.
+- Mouse and hardware keyboard: unchanged, no sheet. While input is touch,
+  canvas text fields do not take keyboard focus, so the engine never
+  starts its hidden keyboard path behind the sheet. A field's own × still
+  clears it on touch. ASK AI's "describe a sound first" now opens the sheet
+  on touch instead of focusing the canvas field.
+- Found while testing: Chromium culled the canvas behind an opaque,
+  scrolling textarea at the wrong position (a see-through hole under the
+  JSON sheet). The sheet's inputs use a 96% background, which avoids it.
+- Telemetry: `text_entry` (open / commit / close / cancel, field, web or
+  native, character count; never the text). Documented in PRIVACY.md.
+- Reusable pattern recorded in docs/VISUAL_CODEX_ENTRY.md ("Text entry
+  sheet").
+
+Checks:
+
+- Headless **112/112** (23 new): a finger tap opens the sheet and the
+  canvas field gets no focus; the sheet spans the top; typing mirrors per
+  keystroke; Enter submits MOOD and the morph runs; Escape restores; a tap
+  outside keeps without submitting; the field's × clears; `focus_field()`
+  opens the sheet on touch; a drag across a field does not open it; a
+  TextEdit gets a multi-line sheet; a real
+  mouse restores normal focus and hardware typing; telemetry has a length
+  and never the text; no engine errors.
+- Local web build in Chromium as a Pixel 7 in landscape (touch):
+  - MOOD: "dreamy " typed plus "rain" composed the way Gboard does it
+    reaches the field (11 characters), Enter → MORPH changes the patch;
+    ✕ restores the previous text.
+  - ASK AI: prompt typed in the sheet → ASK → the live AI service answered
+    and 2 commands were applied.
+  - JSON editor: multi-line sheet; the read-only state view opens nothing.
+  - Preset search filters as you type ("acid" → 6 presets); a preset named
+    on the phone saved ("My Phone Patch").
+  - Desktop: mouse click + keyboard into MOOD morphs, no sheet.
+- `verify_web.mjs` (local build) **37/37**, 4 of them new typing checks.
+- Not checked: a real phone keyboard (Gboard, Samsung, iOS) and the Android
+  app's sheet on a device.

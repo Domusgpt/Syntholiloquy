@@ -60,6 +60,32 @@ audio apps).
 5. Secondary links as quiet mono pills; errors as an inline alert card with
    a reload action.
 
+## Text entry sheet (touch, canvas apps)
+
+For any app that draws its own text fields in a canvas (Godot, WebGL, WebGPU),
+where a phone's on-screen keyboard cannot type into them reliably and, in
+landscape, covers the lower half of the screen.
+
+1. A touch on a field opens a sheet pinned to the top edge (inside the safe
+   area): small cyan display-type title (the field's name), ✕ cancel, the
+   input, one solid cyan action pill named for what Enter does (MORPH, ASK,
+   SAVE, DONE). Under it, a `void` scrim at 62%.
+2. On the web the input is a real `<input>` / `<textarea>` (17 px system UI,
+   so iOS does not zoom), with `enterkeyhint` and `inputmode` set from the
+   field. On native it is the engine's own field in the same layout, sized in
+   dp so it stays finger-sized at any stretch scale.
+3. Text mirrors live into the canvas field. Enter / action = commit and
+   submit, scrim tap = keep without submitting, ✕ / Escape = restore.
+4. Mouse and hardware-keyboard use goes straight to the field; only touches
+   open the sheet. While input is touch, canvas fields do not take focus, so
+   the engine never starts its own hidden keyboard path behind the sheet.
+5. Keep the input's background slightly translucent (`rgba(…, 0.96)`):
+   Chromium culled the canvas behind an opaque, scrolling textarea in the
+   wrong place.
+
+Reference: `app/touch_text_entry.gd` + `#text-entry` in
+`platform/web/shell.html` (Syntholiloquy 1.2.2).
+
 ## Reuse checklist
 
 - [ ] Background is a field (radials), not flat black
@@ -67,4 +93,5 @@ audio apps).
 - [ ] Display type gradient-clipped; data type mono
 - [ ] Reduced-motion fallback
 - [ ] Icon set rendered from the master by script, monochrome included
+- [ ] Canvas text fields open the touch text sheet on phones
 - [ ] Contrast checked: `ink` on `void` 18.5:1, `muted` on `void` 7.4:1 (both pass WCAG AAA for body text)

@@ -319,6 +319,20 @@ async function shot(page, name) {
 		await page.waitForTimeout(400);
 	}
 
+	// MOOD with a mouse and a hardware keyboard: the field takes the keys
+	// directly (no text sheet) and Enter morphs the patch.
+	{
+		const state = () => page.evaluate(() => { const a = window.SyntholiloquyLLM; a.getState(); return JSON.stringify(a.lastResult); });
+		const before = await state();
+		await page.mouse.click(500, 691); // MOOD field (bottom row, 1280x720)
+		await page.waitForTimeout(400);
+		const sheetOpen = await page.evaluate(() => !document.getElementById('text-entry').hidden);
+		await page.keyboard.type('dark noir', { delay: 30 });
+		await page.keyboard.press('Enter');
+		await page.waitForTimeout(1800);
+		check(!sheetOpen && (await state()) !== before, 'MOOD: mouse + keyboard typing morphs (no text sheet)', sheetOpen ? 'sheet opened' : 'ok');
+	}
+
 	// Telemetry: Godot's AppTelemetry should have reported through the host.
 	const ev = await page.evaluate(() => window.syntholiloquy.diagnostics().events);
 	const names = new Set(ev.map((e) => e.name));
@@ -378,6 +392,35 @@ for (const [label, landscape] of [['phone-landscape', true], ['phone-portrait', 
 	audioCheck(p > 0.01, `${label}: held touch produces audio`, `peak ${p.toFixed(3)}`);
 	await page.waitForTimeout(600);
 	await press(`09-touch-playing-${label}`);
+	if (landscape) {
+		// Typing on a phone: a touch on MOOD opens the page's text sheet, a real
+		// input above the on-screen keyboard. Plain and composed (Gboard-style)
+		// text reach the engine; Enter is MORPH.
+		const state = () => page.evaluate(() => { const a = window.SyntholiloquyLLM; a.getState(); return JSON.stringify(a.lastResult); });
+		const before = await state();
+		await page.touchscreen.tap(Math.round(vp.width * 0.35), vp.height - 16); // MOOD field, bottom row
+		await page.waitForTimeout(800);
+		const sheet = await page.evaluate(() => ({
+			open: !document.getElementById('text-entry').hidden,
+			focused: document.activeElement && document.activeElement.id === 'te-input',
+			title: document.getElementById('te-title').textContent,
+		}));
+		check(sheet.open && sheet.focused && sheet.title === 'MOOD', `${label}: touch on MOOD opens the text sheet with the keyboard on its input`, JSON.stringify(sheet));
+		await page.keyboard.type('dreamy ', { delay: 30 });
+		await cdp.send('Input.imeSetComposition', { text: 'ra', selectionStart: 2, selectionEnd: 2 });
+		await cdp.send('Input.imeSetComposition', { text: 'rai', selectionStart: 3, selectionEnd: 3 });
+		await cdp.send('Input.insertText', { text: 'rain' });
+		await page.waitForTimeout(300);
+		await shot(page, `10-text-entry-${label}`);
+		await page.keyboard.press('Enter');
+		await page.waitForTimeout(1800);
+		const commit = await page.evaluate(() => window.syntholiloquy.diagnostics().events
+			.filter((e) => e.name === 'text_entry' && e.props.action === 'commit').pop());
+		const closed = await page.evaluate(() => document.getElementById('text-entry').hidden);
+		check(closed && commit && commit.props.backend === 'web' && commit.props.field === 'mood' && commit.props.chars === 11,
+			`${label}: typed and composed text reaches MOOD`, commit ? JSON.stringify(commit.props) : 'no commit event');
+		check((await state()) !== before, `${label}: Enter on the sheet morphs the patch`);
+	}
 	await ctx.close();
 }
 

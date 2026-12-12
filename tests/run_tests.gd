@@ -62,6 +62,8 @@ func _run() -> void:
 	await _test_ai_client()
 	print("== main scene smoke (300 frames, no engine/script errors) ==")
 	await _test_main_scene()
+	print("== touch text entry (phones: typing into text fields) ==")
+	await _test_touch_text_entry()
 	print("\n%d passed, %d failed" % [_passes, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -663,4 +665,190 @@ func _test_main_scene() -> void:
 	scene.queue_free()
 	await process_frame
 	# Let the audio thread drop the generators' playbacks before the process exits.
+	await create_timer(0.25).timeout
+
+
+# ---------------------------------------------------------------- touch text entry
+
+func _center_of(c: Control) -> Vector2:
+	return c.get_global_transform_with_canvas() * (c.size * 0.5)
+
+
+# A finger tap as the engine delivers it: the touch, then the mouse events it
+# emulates from that touch (device -1).
+func _finger(pos: Vector2, pressed: bool) -> void:
+	var t := InputEventScreenTouch.new()
+	t.index = 0
+	t.position = pos
+	t.pressed = pressed
+	root.push_input(t, true)
+	var mb := InputEventMouseButton.new()
+	mb.device = InputEvent.DEVICE_ID_EMULATION
+	mb.button_index = MOUSE_BUTTON_LEFT
+	mb.position = pos
+	mb.global_position = pos
+	mb.pressed = pressed
+	mb.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	root.push_input(mb, true)
+
+
+func _tap(pos: Vector2) -> void:
+	_finger(pos, true)
+	await process_frame
+	_finger(pos, false)
+	await process_frame
+	await process_frame
+
+
+func _mouse_click(pos: Vector2) -> void:
+	var mm := InputEventMouseMotion.new()
+	mm.position = pos
+	mm.global_position = pos
+	mm.relative = Vector2(3, 0)
+	root.push_input(mm, true)
+	for pressed in [true, false]:
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		mb.position = pos
+		mb.global_position = pos
+		mb.pressed = pressed
+		mb.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		root.push_input(mb, true)
+		await process_frame
+
+
+func _key(keycode: Key, unicode: int = 0) -> void:
+	for pressed in [true, false]:
+		var k := InputEventKey.new()
+		k.keycode = keycode
+		k.physical_keycode = keycode
+		k.unicode = unicode
+		k.pressed = pressed
+		root.push_input(k, true)
+
+
+# One key per frame, as a person types (LineEdit batches text_changed per frame).
+func _type(text: String) -> void:
+	for i in text.length():
+		_key(KEY_NONE, text.unicode_at(i))
+		await process_frame
+
+
+func _test_touch_text_entry() -> void:
+	var counter := _ErrorCounter.new()
+	OS.add_logger(counter)
+	var tte: Node = root.get_node_or_null("TouchTextEntry")
+	if tte == null:
+		tte = load("res://app/touch_text_entry.gd").new()
+		tte.name = "TouchTextEntry"
+		root.add_child(tte)
+		await process_frame
+	var scene: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(scene)
+	current_scene = scene
+	for i in range(30):
+		await process_frame
+	var mood := scene.get("_mood_input") as LineEdit
+	_check(mood != null and mood.is_visible_in_tree(), "MOOD field is on screen")
+	if mood == null:
+		OS.remove_logger(counter)
+		return
+	var changes := [0]
+	var submits: Array[String] = []
+	mood.text_changed.connect(func(_t: String) -> void: changes[0] += 1)
+	mood.text_submitted.connect(func(t: String) -> void: submits.append(t))
+	mood.text = ""
+	var tone_before := str(scene.get("_mood_label_text"))
+
+	# A finger tap opens the sheet; the canvas field never takes focus.
+	await _tap(_center_of(mood))
+	await process_frame
+	_check(tte.is_open() and tte.get_active() == mood and tte.get_backend() == "native", "tap on MOOD opens the entry sheet for it")
+	_check(tte.touch_mode and mood.focus_mode == Control.FOCUS_NONE and not mood.has_focus(), "touch: the canvas field does not take keyboard focus")
+	_check(tte._line.has_focus() and tte._title.text == "MOOD" and tte._done_btn.text == "MORPH", "sheet field has focus, titled MOOD, action MORPH")
+	var sheet_rect: Rect2 = tte._panel.get_global_rect()
+	_check(sheet_rect.position.y <= 1.0 and sheet_rect.size.x >= root.get_visible_rect().size.x - 1.0, "sheet spans the top of the screen (above an on-screen keyboard)")
+
+	# What is typed reaches the field live.
+	await _type("dreamy rain")
+	_check(mood.text == "dreamy rain" and changes[0] >= 11, "typed text is mirrored into MOOD live (text_changed per keystroke)")
+	# Enter commits: MOOD morphs, as if Enter was pressed in the field.
+	_key(KEY_ENTER)
+	await process_frame
+	_check(not tte.is_open() and not tte._layer.visible and not tte._line.has_focus(), "Enter closes the sheet and drops the keyboard")
+	_check(submits == ["dreamy rain"] and str(scene.get("_mood_label_text")) != tone_before, "Enter submits MOOD: the morph runs")
+
+	# ✕ / Escape restores the original text.
+	await _tap(_center_of(mood))
+	_check(tte.is_open() and tte.sheet_text() == "dreamy rain", "reopening shows the field's current text")
+	await _type(" x")
+	_check(mood.text == "dreamy rain x", "edit mirrored")
+	_key(KEY_ESCAPE)
+	await process_frame
+	_check(not tte.is_open() and mood.text == "dreamy rain" and submits.size() == 1, "Escape cancels: original text back, nothing submitted")
+
+	# Tapping outside keeps the text without submitting.
+	await _tap(_center_of(mood))
+	await _type("!")
+	await _tap(Vector2(root.get_visible_rect().size.x * 0.5, root.get_visible_rect().size.y - 12.0))
+	_check(not tte.is_open() and mood.text == "dreamy rain!" and submits.size() == 1, "tap outside keeps the text, does not submit")
+
+	# The field's own clear button still clears on touch.
+	var right_edge := mood.get_global_transform_with_canvas() * Vector2(mood.size.x - 6.0, mood.size.y * 0.5)
+	await _tap(right_edge)
+	_check(mood.text.is_empty() and not tte.is_open(), "touch on the field's × clears it (no sheet)")
+
+	# A finger dragging across the field (scrolling past it) does not open it.
+	var c0 := _center_of(mood)
+	_finger(c0, true)
+	await process_frame
+	_finger(c0 + Vector2(120, 0), false)
+	await process_frame
+	await process_frame
+	_check(not tte.is_open(), "a drag across the field does not open the sheet")
+
+	# Programmatic focus while touch: the sheet, not the canvas field.
+	tte.focus_field(mood)
+	await process_frame
+	_check(tte.is_open() and tte.get_active() == mood and not mood.has_focus(), "focus_field() on touch opens the sheet")
+	tte.finish("close")
+
+	# Multi-line fields (the AI JSON editor) get a multi-line sheet.
+	var te := TextEdit.new()
+	te.size = Vector2(300, 120)
+	te.position = Vector2(200, 200)
+	var te_changes := [0]
+	te.text_changed.connect(func() -> void: te_changes[0] += 1)
+	root.add_child(te)
+	await process_frame
+	await _tap(_center_of(te))
+	_check(tte.is_open() and tte._area.visible and not tte._line.visible, "TextEdit opens a multi-line sheet")
+	await _type("ab")
+	_check(te.text == "ab" and te_changes[0] >= 1, "multi-line text mirrored with text_changed")
+	tte.finish("commit")
+	te.queue_free()
+	await process_frame
+
+	# A real mouse switches back: fields focus and type as before, no sheet.
+	await _mouse_click(_center_of(mood))
+	await process_frame
+	_check(not tte.touch_mode and mood.focus_mode == Control.FOCUS_ALL, "mouse use restores normal focus on text fields")
+	_check(mood.has_focus() and not tte.is_open(), "mouse click focuses MOOD directly (no sheet)")
+	await _type("ok")
+	_check(mood.text == "ok", "hardware keyboard types into the focused field")
+	mood.release_focus()
+
+	var tel: Node = root.get_node_or_null("AppTelemetry")
+	var seen := {}
+	if tel != null:
+		for e in tel.get_recent_events():
+			if e.name == "text_entry":
+				seen[str(e.props.action)] = e.props
+	_check(seen.has("open") and seen.has("commit") and seen.has("cancel") and seen.has("close"), "telemetry: text_entry open/commit/cancel/close")
+	_check(not seen.has("commit") or (int(seen.commit.chars) >= 0 and not (seen.commit as Dictionary).has("text")), "telemetry carries a length, never the text")
+
+	OS.remove_logger(counter)
+	_check(counter.errors.is_empty(), "no errors during touch text entry" + ("" if counter.errors.is_empty() else ": " + "; ".join(counter.errors.slice(0, 5))))
+	scene.queue_free()
+	await process_frame
 	await create_timer(0.25).timeout

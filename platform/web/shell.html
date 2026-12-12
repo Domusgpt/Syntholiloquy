@@ -133,6 +133,45 @@ h1 {
 }
 @keyframes hintfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 
+/* ---------- Text entry sheet (phones and tablets) ----------
+   The engine draws its text fields in the canvas, where a phone's on-screen
+   keyboard cannot type reliably. A touch on one opens this sheet: a real input
+   at the top of the screen, above the keyboard, mirrored live into the field
+   (app/touch_text_entry.gd). */
+#text-entry { position: fixed; inset: 0; z-index: 20; -webkit-user-select: text; user-select: text; }
+#text-entry .te-scrim { position: absolute; inset: 0; background: rgba(2, 2, 10, 0.62); }
+#text-entry .te-bar {
+	position: absolute; left: 0; right: 0; top: 0;
+	padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
+	background: rgba(5, 7, 18, 0.98);
+	box-shadow: 0 2px 0 rgba(26, 235, 255, 0.85), 0 8px 28px rgba(26, 235, 255, 0.18);
+	font-family: var(--display);
+}
+#te-title { display: block; margin: 0 0 6px 2px; font: 700 12px/1.2 var(--display); letter-spacing: 0.14em; color: var(--cyan); }
+#text-entry .te-row { display: flex; gap: 8px; align-items: stretch; }
+#te-input, #te-area {
+	flex: 1 1 auto; min-width: 0; box-sizing: border-box;
+	padding: 10px 12px; border-radius: 9px; border: 1px solid rgba(26, 235, 255, 0.55);
+	/* Not fully opaque on purpose: Chromium culled the canvas behind an opaque,
+	   scrolling textarea at the wrong place, leaving a see-through hole. */
+	background: rgba(3, 5, 12, 0.96); color: var(--ink); caret-color: var(--cyan);
+	/* 17px keeps iOS from zooming the page when the field takes focus. */
+	font: 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	-webkit-user-select: text; user-select: text; outline: none;
+}
+#te-input { min-height: 46px; }
+#te-area { min-height: 132px; max-height: 40vh; resize: none; font-family: var(--mono); font-size: 15px; }
+#te-input:focus, #te-area:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(26, 235, 255, 0.18); }
+#te-input::placeholder, #te-area::placeholder { color: rgba(141, 155, 196, 0.75); }
+#text-entry button {
+	appearance: none; flex: 0 0 auto; min-width: 46px; min-height: 46px; padding: 0 14px;
+	border-radius: 10px; border: 1px solid rgba(26, 235, 255, 0.7); cursor: pointer;
+	font: 700 14px/1 var(--display); letter-spacing: 0.08em;
+}
+#te-cancel { background: rgba(14, 18, 38, 0.95); color: var(--ink); }
+#te-done { background: var(--cyan); color: #03121A; }
+#text-entry button:active { filter: brightness(1.15); }
+
 [hidden] { display: none !important; }
 
 @media (max-height: 420px) {
@@ -154,6 +193,18 @@ $GODOT_HEAD_INCLUDE
 <noscript>Syntholiloquy needs JavaScript and WebGL 2 to run.</noscript>
 
 <div id="rotate-hint" role="status">↻ Rotate to landscape for the full workstation</div>
+<div id="text-entry" role="dialog" aria-modal="true" aria-labelledby="te-title" hidden>
+	<div class="te-scrim"></div>
+	<div class="te-bar">
+		<label id="te-title" for="te-input">TEXT</label>
+		<div class="te-row">
+			<button id="te-cancel" type="button" aria-label="Cancel">✕</button>
+			<input id="te-input" type="text" autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="done">
+			<textarea id="te-area" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
+			<button id="te-done" type="button">DONE</button>
+		</div>
+	</div>
+</div>
 
 <div id="boot" role="dialog" aria-modal="true" aria-labelledby="boot-title" aria-describedby="boot-status">
 	<div class="aura" aria-hidden="true"></div>
@@ -436,6 +487,137 @@ $GODOT_HEAD_INCLUDE
 		runAllAutoSaves('pagehide');
 		flushTelemetry('pagehide');
 	});
+
+	/* ---------------- Text entry sheet (phones and tablets) ---------------- */
+	// Opened by the TouchTextEntry autoload when a text field is touched. What is
+	// typed here goes to the field live; Enter / the action button commits.
+	window.SyntholiloquyTextEntry = (() => {
+		const root = document.getElementById('text-entry');
+		const bar = root.querySelector('.te-bar');
+		const title = document.getElementById('te-title');
+		const input = document.getElementById('te-input');
+		const area = document.getElementById('te-area');
+		const done = document.getElementById('te-done');
+		const TYPES = ['text', 'email', 'tel', 'url', 'password'];
+		let onInput = null;
+		let onEnd = null;
+		let el = input;
+
+		// Keep the bar at the top of the visible area while a keyboard is up.
+		function place() {
+			const vv = window.visualViewport;
+			bar.style.transform = vv && vv.offsetTop > 0 ? `translateY(${vv.offsetTop}px)` : '';
+		}
+		function hide() {
+			root.hidden = true;
+			el.blur();
+			if (window.visualViewport) {
+				window.visualViewport.removeEventListener('resize', place);
+				window.visualViewport.removeEventListener('scroll', place);
+			}
+			const canvas = document.getElementById('canvas');
+			if (canvas) {
+				canvas.focus({ preventScroll: true });
+			}
+		}
+		function end(action) {
+			if (root.hidden) {
+				return;
+			}
+			const value = el.value;
+			const cb = onEnd;
+			onInput = null;
+			onEnd = null;
+			hide();
+			if (cb) {
+				cb(action, value);
+			}
+		}
+		[input, area].forEach((e) => e.addEventListener('input', () => {
+			if (onInput) {
+				onInput(e.value);
+			}
+		}));
+		input.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter' && !e.isComposing) {
+				e.preventDefault();
+				end('commit');
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				end('cancel');
+			}
+		});
+		area.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				end('cancel');
+			} else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+				e.preventDefault();
+				end('commit');
+			}
+		});
+		done.addEventListener('click', () => end('commit'));
+		document.getElementById('te-cancel').addEventListener('click', () => end('cancel'));
+		root.querySelector('.te-scrim').addEventListener('click', () => end('close'));
+		// The engine listens on window for pointer moves, mouse-ups and paste:
+		// what happens in the sheet is not for the instrument.
+		['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'paste'].forEach((t) =>
+			root.addEventListener(t, (e) => e.stopPropagation()));
+
+		return {
+			open(json, inputCb, endCb) {
+				let o;
+				try {
+					o = JSON.parse(json);
+				} catch (err) {
+					return false;
+				}
+				onInput = typeof inputCb === 'function' ? inputCb : null;
+				onEnd = typeof endCb === 'function' ? endCb : null;
+				const multi = !!o.multiline;
+				el = multi ? area : input;
+				input.hidden = multi;
+				area.hidden = !multi;
+				title.textContent = String(o.title || 'TEXT');
+				title.htmlFor = el.id;
+				done.textContent = String(o.action || 'DONE');
+				el.placeholder = String(o.placeholder || '');
+				if (!multi) {
+					const t = String(o.type || 'text');
+					input.type = TYPES.includes(t) ? t : 'text';
+					input.inputMode = t === 'numeric' || t === 'decimal' ? t : (TYPES.includes(t) && t !== 'password' ? t : 'text');
+					input.enterKeyHint = o.enter === 'go' ? 'go' : 'done';
+				}
+				if (Number(o.max_length) > 0) {
+					el.maxLength = Number(o.max_length);
+				} else {
+					el.removeAttribute('maxlength');
+				}
+				el.value = String(o.text || '');
+				root.hidden = false;
+				place();
+				if (window.visualViewport) {
+					window.visualViewport.addEventListener('resize', place);
+					window.visualViewport.addEventListener('scroll', place);
+				}
+				el.focus({ preventScroll: true });
+				try {
+					el.setSelectionRange(el.value.length, el.value.length);
+				} catch (err) {
+					/* input types without a caret position */
+				}
+				return true;
+			},
+			close() {
+				if (!root.hidden) {
+					onInput = null;
+					onEnd = null;
+					hide();
+				}
+			},
+			isOpen: () => !root.hidden,
+		};
+	})();
 
 	/* ---------------- Public diagnostics handle ---------------- */
 	window.syntholiloquy = Object.freeze({

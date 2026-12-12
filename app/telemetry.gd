@@ -9,6 +9,8 @@ extends Node
 ##                  adaptive buffer lead it settled on
 ##   engine_error   errors/warnings raised by the engine or scripts (rate-limited)
 ##   file_exported, app_paused, app_resumed, session_end
+##   text_entry     (app/touch_text_entry.gd) open/commit/close/cancel, field,
+##                  backend, character count; never the text
 ## Never recorded: audio, performances, presets, names, or any stable identifier.
 ## The session id is random per launch.
 ##

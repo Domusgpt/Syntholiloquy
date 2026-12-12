@@ -52,6 +52,11 @@
   leading, quantized triggering), Web MIDI / native MIDI input, chromatic
   tuner.
 
+Typing on a phone or tablet: touch any text field (MOOD, ASK AI, preset
+search and name, pad label) and a text box opens at the top of the screen,
+above the keyboard; what you type goes into the field as you type, and the
+keyboard's Enter runs it (MORPH, ASK, SAVE).
+
 Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Launch ·
 `1`–`6` drums on Beat · `1–4 / Q–R / A–F / Z–V` the 16 launch pads ·
 `F9` MIDI record · `F10` MIDI export.
@@ -69,7 +74,7 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 ## Build, test, deploy
 
 ```bash
-godot --headless --path . -s res://tests/run_tests.gd   # 89 headless checks
+godot --headless --path . -s res://tests/run_tests.gd   # 112 headless checks
 ./tools/build_web.sh                                    # -> build/web
 node tools/verify/verify_web.mjs                        # Chromium E2E (audio metered, fake camera + mic)
 ./tools/build_android.sh                                # -> build/android/Syntholiloquy.apk
@@ -95,6 +100,7 @@ platform layer makes it run outside the Pillowfort host:
 | `platform/web/shell.html` | web host: branded loader, tap-to-play audio unlock, the `pillowfortGodotBridge` storage contract on localStorage, telemetry sink, CSP |
 | `pillowfort/storage.gd` | storage singleton; adds a local JSON backend with the same limits and auto-save contract on native |
 | `scripts/export_sink.gd` | single owner for MIDI/WAV output (download on web, `Download/` on Android) |
+| `app/touch_text_entry.gd` | typing on touch screens: a touch on any text field opens a text sheet at the top of the screen (a real HTML input on the web), mirrored live into the field |
 | `app/telemetry.gd` | privacy-first diagnostics (session, health, engine errors). See [docs/PRIVACY.md](docs/PRIVACY.md) |
 | `scripts/ai_patch_client.gd` + `deploy/ai-proxy/` | ASK AI: in-app client and the FastAPI service (HF Docker Space) that turns a request into validated bridge commands |
 | `tools/` | build scripts, Chromium verifier, icon/social-card renderer |

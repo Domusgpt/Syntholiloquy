@@ -256,6 +256,7 @@ func _build_ui() -> void:
 	left_hdr.add_child(run_btn)
 
 	_editor = TextEdit.new()
+	_editor.set_meta(&"text_entry_title", "COMMAND JSON")
 	_editor.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_editor.add_theme_font_override("font", _font_mono)
@@ -326,6 +327,8 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 	_ai_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ai_input.max_length = AiPatchClient.MAX_PROMPT
 	_ai_input.placeholder_text = "Describe a sound: dark rolling techno bass at 126 bpm…"
+	_ai_input.set_meta(&"text_entry_title", "ASK AI")
+	_ai_input.set_meta(&"text_entry_action", "ASK")
 	_ai_input.clear_button_enabled = true
 	_ai_input.add_theme_font_override("font", _font_reg)
 	_ai_input.add_theme_font_size_override("font_size", 16 if _is_touch else 14)
@@ -379,6 +382,16 @@ func _build_ai_section(parent: VBoxContainer) -> void:
 	parent.add_child(note)
 
 
+## Puts the caret in a text field: through the touch entry sheet on phones and
+## tablets (the canvas field cannot take the on-screen keyboard), directly otherwise.
+func _focus_text(field: Control) -> void:
+	var tte := get_node_or_null("/root/TouchTextEntry")
+	if tte != null and tte.has_method("focus_field"):
+		tte.focus_field(field)
+	elif field.focus_mode != Control.FOCUS_NONE:
+		field.grab_focus()
+
+
 func _on_ask_ai() -> void:
 	if _ai == null or _bridge == null:
 		return
@@ -388,7 +401,7 @@ func _on_ask_ai() -> void:
 	var prompt := _ai_input.text.strip_edges()
 	if prompt.is_empty():
 		_show_status("DESCRIBE A SOUND FIRST", Color(1.0, 0.76, 0.36))
-		_ai_input.grab_focus()
+		_focus_text(_ai_input)
 		return
 	_ai.ask(prompt, _bridge.get_state())
 

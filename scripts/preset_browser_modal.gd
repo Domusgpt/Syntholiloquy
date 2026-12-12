@@ -127,6 +127,7 @@ func _build_ui() -> void:
 
 	_search_edit = LineEdit.new()
 	_search_edit.placeholder_text = "Search 160+ presets by name, tag, or vibe..."
+	_search_edit.set_meta(&"text_entry_title", "SEARCH PRESETS")
 	_search_edit.clear_button_enabled = true
 	_search_edit.custom_minimum_size = Vector2(210, 38 if _is_touch else 30)
 	_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -284,6 +285,8 @@ func _build_ui() -> void:
 
 	_name_input = LineEdit.new()
 	_name_input.placeholder_text = "Enter custom preset name..."
+	_name_input.set_meta(&"text_entry_title", "PRESET NAME")
+	_name_input.set_meta(&"text_entry_action", "SAVE")
 	_name_input.max_length = 30
 	_name_input.clear_button_enabled = true
 	_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL

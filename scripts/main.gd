@@ -2976,6 +2976,8 @@ func _wire_signals() -> void:
 	)
 
 	# Generative Emotional Tone / Mood Prompt Bar
+	_mood_input.set_meta(&"text_entry_title", "MOOD")
+	_mood_input.set_meta(&"text_entry_action", "MORPH")
 	_mood_input.text_submitted.connect(func(txt: String) -> void:
 		_mood_input.release_focus()
 		_trigger_mood_morph(txt)
@@ -3750,6 +3752,8 @@ func _wire_signals() -> void:
 		_launch_engine.set_pad_field(idx, "color_idx", (cur_c + 1) % LaunchPadEngine.PAD_COLORS.size())
 		_sync_launch_editor_ui()
 	)
+	_edit_label_input.set_meta(&"text_entry_title", "PAD LABEL")
+	_edit_label_input.set_meta(&"text_entry_action", "SET")
 	_edit_label_input.text_submitted.connect(func(txt: String) -> void:
 		_edit_label_input.release_focus()
 		var idx := _launch_playfield.selected_pad_idx
