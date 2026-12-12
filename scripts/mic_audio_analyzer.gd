@@ -18,9 +18,32 @@ enum Status {
 const FFT_SIZE := 4096
 const SAMPLE_HZ := 30.0
 const SAMPLE_INTERVAL := 1.0 / SAMPLE_HZ
-const FLUX_WINDOW := 180  # 6.0 seconds at 30 Hz
-const MIN_BPM := 65.0
+const FLUX_WINDOW := 240  # 8.0 seconds at 30 Hz
+const MIN_BPM := 70.0
 const MAX_BPM := 180.0
+## Tempo comes from a comb over the onset autocorrelation: for each candidate
+## tempo, the mean autocorrelation at 1..COMB_MULTIPLES beat periods (fractional
+## lags, interpolated), so the period is measured over many beats rather than
+## from one integer lag (one lag step is ~8 BPM near 120 at 30 Hz).
+const COMB_MIN_BPM := 60.0
+const COMB_MAX_BPM := 190.0
+const COMB_STEP_BPM := 0.5
+const COMB_MULTIPLES := 8
+const COMB_MAX_LAG := 150
+const ONSET_SMOOTH_SIGMA := 2.0
+## Octave choice (62 vs 124 vs 248 share one beat grid): comb strength times a
+## log-normal prior around 120 BPM, half an octave wide.
+const TEMPO_PRIOR_BPM := 120.0
+const TEMPO_PRIOR_OCTAVES := 0.5
+## A tempo is accepted when the two halves of the window agree with each other
+## and with the whole (random onsets agree ~4% of the time, music ~60%) and the
+## comb peak stands well above the comb's average.
+const TEMPO_LOCK_CONFIDENCE := 0.55
+const TEMPO_AGREE_TOLERANCE := 0.04
+## The onset signal is a per-frame spectrum snapshot. Below ~13 analysed frames
+## a second the beat's harmonics alias into the tempo range (a 110 BPM track
+## measured as 116), so tempo holds rather than report a wrong value.
+const TEMPO_MIN_ANALYSIS_HZ := 13.0
 const BPM_EVAL_INTERVAL := 0.40
 const KEY_EVAL_INTERVAL := 0.50
 const NOISE_FLOOR := 0.042
@@ -87,6 +110,13 @@ var _flux_mean: float = 0.0
 var _flux_var: float = 0.001
 var _bpm_history: Array[float] = []
 var _last_emitted_bpm: float = 0.0
+var _rhythm_evidence: float = 0.0
+var _bpm_eval_phase: int = 0
+var _halves := Vector2.ZERO  # tempo of the older and newer half of the window
+var _onset_kernel := PackedFloat32Array()
+var _steps_ema: float = 1.0
+## False while the frame rate is too low to measure tempo (see TEMPO_MIN_ANALYSIS_HZ).
+var tempo_frame_rate_ok: bool = true
 
 var _chroma_accum := PackedFloat32Array()
 var _chroma_energy_frames: int = 0
@@ -148,6 +178,15 @@ func _ready() -> void:
 	_flux_ring.fill(0.0)
 	_chroma_accum.resize(12)
 	_chroma_accum.fill(0.0)
+	var radius := int(ONSET_SMOOTH_SIGMA * 3.0) + 1
+	_onset_kernel.resize(radius * 2 + 1)
+	var ksum := 0.0
+	for j in range(radius * 2 + 1):
+		var u := float(j - radius) / ONSET_SMOOTH_SIGMA
+		_onset_kernel[j] = exp(-0.5 * u * u)
+		ksum += _onset_kernel[j]
+	for j in range(radius * 2 + 1):
+		_onset_kernel[j] /= ksum
 
 
 func _exit_tree() -> void:
@@ -215,10 +254,20 @@ func get_lock_badge_text() -> String:
 	var key_txt := get_detected_key_short()
 	if not key_txt.is_empty():
 		parts.append("%s (%d%%)" % [key_txt, int(round(clampf(key_confidence, 0.0, 1.0) * 100.0))])
+	var low_fps := "TEMPO NEEDS 15+ FPS"
 	if not parts.is_empty():
 		var prefix := "TRACK · " if auto_track else "LOCKED · "
+		if detected_bpm <= 0.0 and not tempo_frame_rate_ok:
+			parts.append(low_fps)
 		return prefix + " · ".join(parts)
+	if not tempo_frame_rate_ok:
+		return "MIC LISTENING · " + low_fps
 	return "MIC LISTENING..." if has_signal else "MIC LISTENING (PLAY MUSIC)"
+
+
+## Analysed onset frames per second (30 at 30+ fps, the frame rate below that).
+func analysis_rate_hz() -> float:
+	return SAMPLE_HZ / maxf(_steps_ema, 1.0)
 
 
 func get_telemetry() -> Dictionary:
@@ -235,6 +284,8 @@ func get_telemetry() -> Dictionary:
 		"detected_key": get_detected_key_short(),
 		"detected_scale": SynthPresets.SCALE_NAMES[clampi(detected_scale, 0, SynthPresets.SCALE_NAMES.size() - 1)],
 		"key_confidence": snappedf(key_confidence, 0.01),
+		"analysis_hz": snappedf(analysis_rate_hz(), 0.1),
+		"tempo_frame_rate_ok": tempo_frame_rate_ok,
 	}
 
 
@@ -256,6 +307,11 @@ func _reset_analysis_state() -> void:
 	_flux_var = 0.001
 	_bpm_history.clear()
 	_last_emitted_bpm = 0.0
+	_rhythm_evidence = 0.0
+	_bpm_eval_phase = 0
+	_halves = Vector2.ZERO
+	_steps_ema = 1.0
+	tempo_frame_rate_ok = true
 	_chroma_accum.fill(0.0)
 	_chroma_energy_frames = 0
 	_cand_root = -1
@@ -701,15 +757,27 @@ func _process(delta: float) -> void:
 
 	mic_beat_pulse = maxf(0.0, mic_beat_pulse - dt * 4.5)
 
-	_sample_accum += dt
+	# The onset signal lives on a fixed 30 Hz time grid whatever the frame
+	# rate: one analysis per frame, plus empty slots for the grid steps a slow
+	# frame spanned. (Sampling once per frame at an assumed 30 Hz read tempo
+	# 3.3x too fast at 9 fps, i.e. 180 BPM for a 124 BPM track.)
+	_sample_accum += minf(delta, 0.5)
 	if _sample_accum >= SAMPLE_INTERVAL:
-		_sample_accum = fmod(_sample_accum, SAMPLE_INTERVAL)
-		_analyze_frame()
+		var steps := int(_sample_accum / SAMPLE_INTERVAL)
+		_sample_accum -= float(steps) * SAMPLE_INTERVAL
+		_steps_ema = lerpf(_steps_ema, float(steps), 0.05)
+		_analyze_frame(steps)
 
+	# Tempo work alternates between the window's halves and the whole window,
+	# one per half interval, so no single frame pays for all three.
 	_bpm_eval_accum += dt
-	if _bpm_eval_accum >= BPM_EVAL_INTERVAL:
+	if _bpm_eval_accum >= BPM_EVAL_INTERVAL * 0.5:
 		_bpm_eval_accum = 0.0
-		_evaluate_bpm()
+		_bpm_eval_phase = 1 - _bpm_eval_phase
+		if _bpm_eval_phase == 0:
+			_measure_window_halves()
+		else:
+			_evaluate_bpm()
 
 	_key_eval_accum += dt
 	if _key_eval_accum >= KEY_EVAL_INTERVAL:
@@ -717,7 +785,7 @@ func _process(delta: float) -> void:
 		_evaluate_key()
 
 
-func _analyze_frame() -> void:
+func _analyze_frame(steps: int = 1) -> void:
 	var span := _prev_mags.size()
 	if span <= 0 or not _fetch_frame_mags(span):
 		return
@@ -742,8 +810,11 @@ func _analyze_frame() -> void:
 		if diff > 0.012:
 			flux_sum += diff * _bin_flux_w[i]
 
+		# Chroma from spectral peaks only: a tone's window leakage into the
+		# neighbouring bins (which at low frequencies belong to the neighbouring
+		# semitones) otherwise smears every note into its neighbours.
 		var pc := _bin_pc[i]
-		if pc >= 0 and mag > 0.06:
+		if pc >= 0 and mag > 0.06 and i > 0 and i < span - 1 and mag >= _frame_mags[i - 1] and mag >= _frame_mags[i + 1]:
 			var cw := _bin_chroma_w[i]
 			frame_chroma[pc] += (mag * mag) * cw
 
@@ -762,10 +833,15 @@ func _analyze_frame() -> void:
 
 	# Push spectral flux into rolling 6s ring buffer
 	var flux_val := flux_sum / float(span) * 18.0 if has_signal else 0.0
-	_flux_ring[_flux_head] = flux_val
-	_flux_head = (_flux_head + 1) % FLUX_WINDOW
-	if _flux_count < FLUX_WINDOW:
-		_flux_count += 1
+	# This frame's onset goes in the current slot; slots a slow frame skipped
+	# stay empty, which keeps lag -> BPM exact.
+	var span_slots := clampi(steps, 1, FLUX_WINDOW)
+	for k in range(span_slots):
+		# The onset happened somewhere in the span: its middle is the best guess.
+		_flux_ring[_flux_head] = flux_val if k == (span_slots - 1) / 2 else 0.0
+		_flux_head = (_flux_head + 1) % FLUX_WINDOW
+		if _flux_count < FLUX_WINDOW:
+			_flux_count += 1
 
 	# Fast onset pulse detector for visual breathing
 	_flux_mean = lerpf(_flux_mean, flux_val, 0.08)
@@ -775,133 +851,58 @@ func _analyze_frame() -> void:
 	if has_signal and flux_val > thresh:
 		mic_beat_pulse = clampf(maxf(mic_beat_pulse, (flux_val - thresh) * 2.2 + 0.45), 0.0, 1.0)
 
-	# Rolling chromagram accumulation (~2.4s time constant at 30 Hz)
+	# Rolling chromagram accumulation, ~8 s time constant: long enough to span
+	# a chord progression, so the key is the song's and not the current chord's.
 	if has_signal:
-		var decay := 0.986
+		var decay := pow(0.9958, float(steps))
 		for p in range(12):
-			_chroma_accum[p] = _chroma_accum[p] * decay + frame_chroma[p]
-		_chroma_energy_frames += 1
+			_chroma_accum[p] = _chroma_accum[p] * decay + frame_chroma[p] * float(steps)
+		_chroma_energy_frames += steps
 	else:
+		var fade := pow(0.992, float(steps))
 		for p in range(12):
-			_chroma_accum[p] *= 0.992
+			_chroma_accum[p] *= fade
 
 
 func _evaluate_bpm() -> void:
 	if _flux_count < 75:  # Need at least 2.5 seconds of audio
 		return
-
-	# Linearize ring buffer in chronological order
-	var n := _flux_count
-	var start := (_flux_head - n + FLUX_WINDOW) % FLUX_WINDOW
-	var sig := PackedFloat32Array()
-	sig.resize(n)
-	var total_e := 0.0
-	for i in range(n):
-		var v := _flux_ring[(start + i) % FLUX_WINDOW]
-		sig[i] = v
-		total_e += v
-
-	var mean_v := total_e / float(n)
-	if mean_v < 0.035:
+	var fps_ok := analysis_rate_hz() >= TEMPO_MIN_ANALYSIS_HZ
+	if fps_ok != tempo_frame_rate_ok:
+		tempo_frame_rate_ok = fps_ok
+		status_message = get_lock_badge_text()
+		state_changed.emit()
+	if not tempo_frame_rate_ok:
 		bpm_confidence = maxf(0.0, bpm_confidence - 0.08)
 		return
 
-	# Adaptive mean subtraction, half-wave rectification & light 3-tap smoothing (prevents fractional-lag peak loss)
-	var raw_w := PackedFloat32Array()
-	raw_w.resize(n)
-	for i in range(n):
-		raw_w[i] = maxf(0.0, sig[i] - mean_v * 0.85)
-	var energy_sq := 0.0
-	for i in range(n):
-		var prev_v := raw_w[i - 1] if i > 0 else raw_w[i]
-		var next_v := raw_w[i + 1] if i < n - 1 else raw_w[i]
-		var wv := 0.22 * prev_v + 0.56 * raw_w[i] + 0.22 * next_v
-		sig[i] = wv
-		energy_sq += wv * wv
-	if energy_sq < 0.01:
+	var sig := _onset_window()
+	if sig.is_empty():
+		bpm_confidence = maxf(0.0, bpm_confidence - 0.08)
+		_rhythm_evidence *= 0.7
 		return
 
-	var min_lag := maxi(int(floor(60.0 * SAMPLE_HZ / MAX_BPM)) - 1, 6)
-	var max_lag := mini(int(ceil(60.0 * SAMPLE_HZ / MIN_BPM)) + 1, n / 2 - 2)
-	if max_lag <= min_lag + 2:
+	var whole := _tempo_from(sig, 0, sig.size())
+	if whole.x <= 0.0:
 		return
-
-	# Compute normalized autocorrelation for candidate lags + binary beat multiples (2x, 4x)
-	var max_ac_lag := mini(max_lag * 4, n - 10)
-	var ac := PackedFloat32Array()
-	ac.resize(max_ac_lag + 1)
-	ac.fill(0.0)
-
-	for lag in range(min_lag - 1, max_ac_lag + 1):
-		if lag <= 0 or lag >= n:
-			continue
-		var sum_xy := 0.0
-		var lim := n - lag
-		for i in range(lim):
-			sum_xy += sig[i] * sig[i + lag]
-		ac[lag] = sum_xy / (energy_sq * (float(lim) / float(n)))
-
-	var best_lag := -1
-	var best_score := 0.0
-	var second_score := 0.0
-
-	for lag in range(min_lag, max_lag + 1):
-		var raw_bpm := 60.0 * SAMPLE_HZ / float(lag)
-		if raw_bpm < MIN_BPM or raw_bpm > MAX_BPM:
-			continue
-		# Binary rhythmic reinforcement (1x, 2x, 4x beat periods — avoids 2/3 dotted-tempo false locks)
-		var s := ac[lag]
-		if lag * 2 <= max_ac_lag:
-			s += 0.55 * ac[lag * 2]
-		if lag * 4 <= max_ac_lag:
-			s += 0.30 * ac[lag * 4]
-		# Gentle musical tempo prior centered around 120 BPM
-		var log_dist := log(raw_bpm / 120.0)
-		var prior := 0.78 + 0.22 * exp(-log_dist * log_dist * 2.6)
-		s *= prior
-
-		if s > best_score:
-			if best_lag >= 0 and abs(lag - best_lag) > 2:
-				second_score = best_score
-			best_score = s
-			best_lag = lag
-		elif abs(lag - best_lag) > 2 and s > second_score:
-			second_score = s
-
-	if best_lag < min_lag or best_score < 0.22:
-		return
-
-	# Parabolic interpolation around best_lag for sub-BPM precision
-	var y_m1 := ac[best_lag - 1]
-	var y_0 := ac[best_lag]
-	var y_p1 := ac[best_lag + 1]
-	var denom := y_m1 - 2.0 * y_0 + y_p1
-	var offset := 0.0
-	if absf(denom) > 0.0001:
-		offset = clampf(0.5 * (y_m1 - y_p1) / denom, -0.5, 0.5)
-	var refined_lag := float(best_lag) + offset
-	var cand_bpm := clampf(60.0 * SAMPLE_HZ / refined_lag, MIN_BPM, MAX_BPM)
-
-	var margin := clampf((best_score - second_score) / maxf(best_score, 0.001), 0.0, 1.0)
-	var conf := clampf(best_score * 0.72 + margin * 0.45, 0.0, 1.0)
+	var agree := _halves.x > 0.0 and _halves.y > 0.0 and _same_tempo(_halves.x, _halves.y) and _same_tempo(whole.x, _halves.y)
+	_rhythm_evidence = lerpf(_rhythm_evidence, 1.0 if agree else 0.0, 0.3)
+	var conf := 0.5 * _rhythm_evidence + 0.5 * clampf((whole.y - 1.3) / 1.2, 0.0, 1.0)
 	bpm_confidence = lerpf(bpm_confidence, conf, 0.35)
-
-	if conf < 0.34:
+	if conf < TEMPO_LOCK_CONFIDENCE:
 		return
 
-	_bpm_history.append(cand_bpm)
+	_bpm_history.append(whole.x)
 	if _bpm_history.size() > 5:
 		_bpm_history.pop_front()
-	if _bpm_history.size() < 2:
+	if _bpm_history.size() < 3:
 		return
-
 	var sorted_hist := _bpm_history.duplicate()
 	sorted_hist.sort()
 	var med_bpm: float = float(sorted_hist[sorted_hist.size() / 2])
-
-	# Require reasonable consistency among recent estimates
-	var spread := absf(float(sorted_hist[sorted_hist.size() - 1]) - float(sorted_hist[0]))
-	if spread > 12.0 and _bpm_history.size() >= 3:
+	# The three latest accepted estimates must agree within 4%.
+	var recent := _bpm_history.slice(_bpm_history.size() - 3)
+	if recent.max() - recent.min() > 0.04 * med_bpm:
 		return
 
 	var rounded_bpm := roundf(med_bpm)
@@ -918,14 +919,142 @@ func _evaluate_bpm() -> void:
 		status_message = get_lock_badge_text()
 		state_changed.emit()
 
-	if _last_emitted_bpm <= 0.0 or absf(detected_bpm - _last_emitted_bpm) >= 1.2:
+	# Whole-BPM changes reach the synth (a 1.2 threshold left it 1 BPM off).
+	if _last_emitted_bpm <= 0.0 or absf(detected_bpm - _last_emitted_bpm) >= 0.95:
 		_last_emitted_bpm = detected_bpm
-		status_message = get_lock_badge_text()
 		bpm_locked.emit(detected_bpm, bpm_confidence)
+	status_message = get_lock_badge_text()
+
+
+## The onset ring in chronological order, or empty when it is too quiet to use.
+func _onset_window() -> PackedFloat32Array:
+	var n := _flux_count
+	var start := (_flux_head - n + FLUX_WINDOW) % FLUX_WINDOW
+	var sig := PackedFloat32Array()
+	sig.resize(n)
+	var total_e := 0.0
+	for i in range(n):
+		var v := _flux_ring[(start + i) % FLUX_WINDOW]
+		sig[i] = v
+		total_e += v
+	if n == 0 or total_e / float(n) < 0.035:
+		return PackedFloat32Array()
+	return sig
+
+
+## Tempo of each half of the window, for the agreement test in _evaluate_bpm.
+func _measure_window_halves() -> void:
+	if _flux_count < 75 or analysis_rate_hz() < TEMPO_MIN_ANALYSIS_HZ:
+		return
+	var sig := _onset_window()
+	if sig.is_empty():
+		_halves = Vector2.ZERO
+		return
+	var half := sig.size() / 2
+	_halves = Vector2(_tempo_from(sig, 0, half).x, _tempo_from(sig, half, sig.size()).x)
+
+
+## Tempo of sig[from, to): Vector2(bpm, comb peak / comb mean), or ZERO.
+func _tempo_from(sig: PackedFloat32Array, from: int, to: int) -> Vector2:
+	var n := to - from
+	if n < 24:
+		return Vector2.ZERO
+	# Gaussian smoothing (absorbs the onset timing jitter of a frame grid),
+	# then mean removal and half-wave rectification.
+	var taps := _onset_kernel.size()
+	var radius := taps / 2
+	var x := PackedFloat32Array()
+	x.resize(n)
+	var total := 0.0
+	for i in range(n):
+		var acc := 0.0
+		for j in range(taps):
+			var src := i + j - radius
+			if src >= 0 and src < n:
+				acc += sig[from + src] * _onset_kernel[j]
+		x[i] = acc
+		total += acc
+	var mean_x := total / float(n)
+	var energy := 0.0
+	for i in range(n):
+		var v := maxf(0.0, x[i] - mean_x)
+		x[i] = v
+		energy += v * v
+	if energy <= 1e-9:
+		return Vector2.ZERO
+
+	# Unbiased autocorrelation, normalised to lag 0.
+	var lmax := mini(int(float(n) * 0.75), COMB_MAX_LAG)
+	var ac := PackedFloat32Array()
+	ac.resize(lmax + 2)
+	var a0 := energy / float(n)
+	var min_lag := int(60.0 * SAMPLE_HZ / COMB_MAX_BPM)
+	for lag in range(min_lag, lmax + 2):
+		var s := 0.0
+		for i in range(n - lag):
+			s += x[i] * x[i + lag]
+		ac[lag] = s / float(n - lag) / a0
+
+	var count := int(round((COMB_MAX_BPM - COMB_MIN_BPM) / COMB_STEP_BPM)) + 1
+	var sal := PackedFloat32Array()
+	sal.resize(count)
+	var best_i := 0
+	var sum_s := 0.0
+	for c in range(count):
+		var sv := _comb_salience(ac, lmax, COMB_MIN_BPM + COMB_STEP_BPM * float(c))
+		sal[c] = sv
+		sum_s += sv
+		if sv > sal[best_i]:
+			best_i = c
+	if sal[best_i] <= 0.0:
+		return Vector2.ZERO
+	var peak_bpm := COMB_MIN_BPM + COMB_STEP_BPM * float(best_i)
+	if best_i > 0 and best_i < count - 1:
+		var d := sal[best_i - 1] - 2.0 * sal[best_i] + sal[best_i + 1]
+		if absf(d) > 1e-9:
+			peak_bpm += COMB_STEP_BPM * clampf(0.5 * (sal[best_i - 1] - sal[best_i + 1]) / d, -0.5, 0.5)
+
+	var best_bpm := 0.0
+	var best_score := -1.0
+	for m: float in [0.5, 1.0, 2.0]:
+		var cand := peak_bpm * m
+		if cand < MIN_BPM or cand > MAX_BPM:
+			continue
+		var octaves := log(cand / TEMPO_PRIOR_BPM) / log(2.0) / TEMPO_PRIOR_OCTAVES
+		var score := _comb_salience(ac, lmax, cand) * exp(-0.5 * octaves * octaves)
+		if score > best_score:
+			best_score = score
+			best_bpm = cand
+	if best_bpm <= 0.0:
+		return Vector2.ZERO
+	return Vector2(best_bpm, sal[best_i] / maxf(sum_s / float(count), 1e-6))
+
+
+## Mean autocorrelation at 1..COMB_MULTIPLES beat periods of a tempo.
+func _comb_salience(ac: PackedFloat32Array, lmax: int, bpm: float) -> float:
+	var period := 60.0 * SAMPLE_HZ / bpm
+	var s := 0.0
+	var used := 0
+	for k in range(1, COMB_MULTIPLES + 1):
+		var lag := period * float(k)
+		if lag > float(lmax):
+			break
+		var i0 := int(lag)
+		var f := lag - float(i0)
+		s += ac[i0] * (1.0 - f) + ac[i0 + 1] * f
+		used += 1
+	return s / float(used) if used > 0 else 0.0
+
+
+static func _same_tempo(a: float, b: float) -> bool:
+	for m: float in [0.5, 1.0, 2.0]:
+		if absf(a * m - b) / b <= TEMPO_AGREE_TOLERANCE:
+			return true
+	return false
 
 
 func _evaluate_key() -> void:
-	if _chroma_energy_frames < 24:  # Need ~0.8s of pitched audio
+	if _chroma_energy_frames < 90:  # Need ~3 s of pitched audio
 		return
 
 	var sum_c := 0.0
@@ -1012,8 +1141,33 @@ func _evaluate_key() -> void:
 	if best_corr < 0.44:
 		return
 
+	# Same notes, different centre: prefer the plain major/minor reading unless
+	# the mode is clearly stronger. (An A minor progression with a loud E minor
+	# chord otherwise reads as E Phrygian and moves the synth's root to E.)
+	if best_scale != SynthPresets.ScaleMode.MAJOR and best_scale != SynthPresets.ScaleMode.MINOR:
+		var mode_mask := scale_pitch_mask(best_root, best_scale)
+		var plain_corr := -2.0
+		for r in range(12):
+			for sc: int in [SynthPresets.ScaleMode.MAJOR, SynthPresets.ScaleMode.MINOR]:
+				if scale_pitch_mask(r, sc) != mode_mask:
+					continue
+				var cr := _correlate_profile(norm_c, std_c, MAJOR_PROFILE if sc == SynthPresets.ScaleMode.MAJOR else MINOR_PROFILE, r)
+				if cr >= best_corr - 0.06 and cr > plain_corr:
+					plain_corr = cr
+					best_root = r
+					best_scale = sc
+
 	var margin := clampf(best_corr - second_corr, 0.0, 1.0)
 	key_confidence = clampf(best_corr * 0.78 + margin * 1.2, 0.0, 1.0)
+
+	# A relative mode of the locked key (A MIN vs E PHRYG, C MAJ vs A MIN) has
+	# the same notes: the music has not changed key, so keep the lock rather
+	# than retune the synth back and forth.
+	if detected_root >= 0 and scale_pitch_mask(best_root, best_scale) == scale_pitch_mask(detected_root, detected_scale):
+		_cand_root = detected_root
+		_cand_scale = detected_scale
+		_cand_streak = 0
+		return
 
 	if best_root == _cand_root and best_scale == _cand_scale:
 		_cand_streak += 1
@@ -1022,8 +1176,12 @@ func _evaluate_key() -> void:
 		_cand_scale = best_scale
 		_cand_streak = 1
 
-	# Require stability (3 consecutive evaluations ~1.5s, or very strong correlation > 0.74)
-	if _cand_streak < 3 and best_corr < 0.74:
+	# Require stability: first lock after 3 consecutive evaluations (~1.5 s, or
+	# a very strong correlation > 0.74); moving an existing lock to a different
+	# key takes 5 (~2.5 s), so a passing chord does not retune the synth.
+	if detected_root < 0 and _cand_streak < 3 and best_corr < 0.74:
+		return
+	if detected_root >= 0 and _cand_streak < 5:
 		return
 
 	detected_root = best_root
@@ -1039,6 +1197,14 @@ func _evaluate_key() -> void:
 		_last_emitted_scale = detected_scale
 		status_message = get_lock_badge_text()
 		key_locked.emit(detected_root, detected_scale, key_confidence)
+
+
+## 12-bit set of the pitch classes in a key (bit n = pitch class n).
+static func scale_pitch_mask(root: int, scale_mode: int) -> int:
+	var mask := 0
+	for iv in SynthPresets.SCALE_INTERVALS.get(scale_mode, []):
+		mask |= 1 << posmod(root + int(iv), 12)
+	return mask
 
 
 func _correlate_profile(norm_c: PackedFloat32Array, std_c: float, profile: Array[float], root: int) -> float:

@@ -21,7 +21,7 @@ tags:
 
 A gesture-driven neon synthesizer workstation: an expressive touch/mouse synth
 surface (theremin, laser harp, XY pad, gyro tilt, AIR CAM), a drum machine, a
-step sequencer, launch pads, chord memory, MIC sync (follows the key you play),
+step sequencer, launch pads, chord memory, MIC sync (follows the key and tempo of the music it hears),
 MIDI input, a chromatic tuner, live MIDI recording and WAV stem export.
 
 **ASK AI:** open AI BRIDGE, describe a sound ("dark rolling techno bass at 126

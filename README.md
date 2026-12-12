@@ -45,9 +45,12 @@
   Providers and validates every command against the app's own schema. The
   bridge is also scriptable: `window.SyntholiloquyLLM` (alias
   `window.NeonWaveLLM`) and `postMessage` on the web.
-- **Listening and MIDI**: MIC sync follows the key and chords you play (web
-  and Android), chord memory (8 slots, voice leading, quantized triggering),
-  Web MIDI / native MIDI input, chromatic tuner.
+- **Listening and MIDI**: MIC sync (the MIC button, top right) listens to the
+  music around you and follows its key and tempo: TRACK keeps the synth's
+  key/scale and BPM on the music, APPLY snaps them once, RE-CAL starts over
+  (web and Android; tempo needs about 15+ fps). Chord memory (8 slots, voice
+  leading, quantized triggering), Web MIDI / native MIDI input, chromatic
+  tuner.
 
 Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Launch ·
 `1`–`6` drums on Beat · `1–4 / Q–R / A–F / Z–V` the 16 launch pads ·
@@ -66,7 +69,7 @@ Keyboard: `A`–`K` play notes on Synth · `Tab` cycles Synth / Beat / Seq / Lau
 ## Build, test, deploy
 
 ```bash
-godot --headless --path . -s res://tests/run_tests.gd   # 74 headless checks
+godot --headless --path . -s res://tests/run_tests.gd   # 86 headless checks
 ./tools/build_web.sh                                    # -> build/web
 node tools/verify/verify_web.mjs                        # Chromium E2E (audio metered, fake camera + mic)
 ./tools/build_android.sh                                # -> build/android/Syntholiloquy.apk

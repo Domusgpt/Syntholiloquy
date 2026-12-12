@@ -6,7 +6,7 @@ Newest entries at the bottom. All times are UTC.
 | --- | --- |
 | Branch | `claude/funny-goldberg-wize6z` |
 | Session | `session_01Uqrwab8w4dockVnf6sfhsS` (Claude Code, cloud) |
-| App version | 1.2.0 (Android versionCode 3) |
+| App version | 1.2.1 (Android versionCode 4) |
 | Engine | Godot 4.5.2-stable, GL Compatibility renderer |
 
 ## Track
@@ -18,7 +18,7 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
-| Headless test suite | done, 74/74 | `tests/run_tests.gd` |
+| Headless test suite | done, 86/86 | `tests/run_tests.gd` |
 | Chromium end-to-end verifier | done, 25/25 (incl. AIR CAM on a fake camera) | `tools/verify/verify_web.mjs` |
 | CI: test, build, verify, release, Space deploy | green on GitHub (`5467c93`) | `.github/workflows/build.yml` |
 | Web app live on a Hugging Face Space | **live**, 25/25 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
@@ -27,6 +27,7 @@ Newest entries at the bottom. All times are UTC.
 | AIR CAM in the Android app | done (1.1.0); needs on-device check | `scripts/air_theremin_tracker.gd` |
 | Upstream v2 merged (MIC, MIDI in, chord memory, tuner, AI bridge) | done (1.2.0) | `46bfc97`, `406b0bc` |
 | MIC sync in the Android app | done (1.2.0); needs on-device check | `scripts/mic_audio_analyzer.gd` |
+| MIC tempo + key accuracy (comb tempo, fps guard, peak chroma) | done (1.2.1) | `scripts/mic_audio_analyzer.gd` |
 | ASK AI: in-app prompt → open model → validated commands | done (1.2.0) | `scripts/ai_patch_client.gd`, `deploy/ai-proxy/` |
 | ASK AI service live with its own inference token | see 1.2.0 entry | https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
@@ -300,4 +301,77 @@ this the LLM, don't facade". Backend chosen by the owner: HF Inference.
 - Tests: headless 74/74 (adds a local fake HTTP service for the real
   HTTPRequest path with the wake-up retry, the modal apply path and schema
   drift); proxy pytest 31/31, now a CI job.
+
+### 1.2.0 deployed (2026-12-12, before 21:00 UTC)
+
+- Signed in the HF sandbox at `82cf91a`: APK sha256 `6cd84f76…6e894e67`,
+  release certificate SHA-256 `7f795abb…ad336d980`, versionCode 3,
+  targetSdk 35, permissions CAMERA, INTERNET, RECORD_AUDIO.
+- Uploaded to `gen-rl-millz/Syntholiloquy` (Space commit `c4e48072`).
+  `version.json` reads 1.2.0 / `82cf91a`; the hosted APK matches.
+- AI service `gen-rl-millz/syntholiloquy-ai` running; `/health`
+  configured. From the app origin: 200 in 1.9 s with a valid patch; a
+  foreign origin gets 403; rate limit holds against forged
+  `X-Forwarded-For` (7 × 200, then 429).
+- `verify_web.mjs --url https://gen-rl-millz-syntholiloquy.static.hf.space/`:
+  **33/33**, including ASK AI end to end (4.9 s, 2 commands applied, state
+  changed).
+- The AI Space secret is a forwarded token that expires
+  2026-12-13 03:09 UTC. The owner must replace it with their own
+  fine-grained token ("Make calls to Inference Providers").
+
+## 2026-12-12 21:17 UTC · 1.2.1: MIC follows tempo and key correctly
+
+Question from the owner: where is the mic function that changes key and BPM
+to the music? (The MIC button, top right; its pill has TRACK / APPLY /
+RE-CAL.) Checking it against generated music found it wrong:
+
+| Track | 1.2.0 at 60 fps | 1.2.0 at 20 fps | 1.2.0 at 9 fps | 1.2.1 |
+| --- | --- | --- | --- | --- |
+| 124 BPM | 122–130 | 104–113 | 180 | 123–124 (60, 22–29 fps web) |
+| 140 BPM | 70 (half) | 70 | 120–172 | 138–139 |
+| 97 BPM | 90–100 | 90–96 | 93 | 96–97 |
+| Key, A minor song | A min ↔ E Phrygian | – | E minor | A minor, one lock |
+
+Causes and fixes (`scripts/mic_audio_analyzer.gd`):
+
+- **Frame-rate-bound onset clock.** Onsets were written once per frame but
+  read as 30 Hz, so tempo scaled with frame rate (9 fps → 180 BPM). They now
+  sit on a 30 Hz time grid whatever the frame rate.
+- **Tempo from one integer lag.** At 30 Hz one lag step is ~8 BPM near 120.
+  Replaced with a comb over the onset autocorrelation: each candidate tempo
+  (60–190 BPM, 0.5 steps) scores the mean autocorrelation at 1–8 beat
+  periods (fractional lags), window 8 s, onsets smoothed (σ 66 ms).
+  Octave choice: comb strength × log-normal prior at 120 BPM (½ octave).
+- **No rhythm test.** A tempo counts only when the two halves of the window
+  agree with each other and the whole (random onsets: ~4%, music: ~60%)
+  and the comb peak stands out; the last three accepted estimates must
+  agree within 4%.
+- **Low frame rates alias.** Below ~13 analysed frames a second the beat's
+  harmonics alias into the tempo range (110 BPM read as 116). Tempo is
+  then held and the pill says "TEMPO NEEDS 15+ FPS"; key still works.
+- **Key followed the current chord.** The chroma window was ~2.4 s, and
+  window leakage smeared each note into its neighbours. Now an ~8 s window
+  over spectral peaks only, 3 s before the first lock, and a mode that has
+  the same notes as a major/minor key must beat it clearly (stops A minor
+  reading as E Phrygian and moving the synth's root to E).
+- Whole-BPM changes reach the synth (the 1.2 BPM threshold left it 1 BPM
+  off). Tempo work alternates halves / whole between frames: ~1.1 ms a
+  tick here.
+
+Method: recorded the analyzer's own onset stream from the app (5 tempos ×
+6 frame rates, 22 s each), prototyped offline, chose the lock gate by a
+sweep (median first lock 6.9 s, 96% of readings within ±1.5 BPM at
+≥15 fps; fewest false locks on random onsets), then ported.
+
+Checks:
+
+- Headless **86/86**: tempo ±2 BPM for 124 @ 60 fps, 97 @ 20 fps, 140 @ 60
+  fps; 9 fps withholds tempo and says so; key has A minor's notes and locks
+  once in every case.
+- Web build in Chromium with a fake microphone playing seamless loops:
+  124 BPM → 124, A MIN, steady for 45 s; 97 BPM → 97 (synth BPM 97) at
+  15 fps; 1280×720 under software rendering (10 fps) → key A MIN, "TEMPO
+  NEEDS 15+ FPS".
+- Not checked: a real room through a phone microphone.
 

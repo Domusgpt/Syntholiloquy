@@ -270,6 +270,90 @@ func _bin_tone(freqs_hz: Array, amp: float) -> AudioStreamWAV:
 	return w
 
 
+## Music for MIC sync: i-iv-v-i in A minor (Am, Dm, Em, Am) over a kick on
+## every beat, a clap on 2 and 4 and off-beat hats, at the given tempo.
+func _music_loop(bpm: float, seconds: float, level: float = 0.8) -> AudioStreamWAV:
+	var sr := 22050
+	var n := int(sr * seconds)
+	var beat := 60.0 / bpm
+	var bar := beat * 4.0
+	var prog := [[57, 60, 64, 45], [62, 65, 69, 50], [64, 67, 71, 52], [57, 60, 64, 45]]
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var freqs: Array = []
+	for chord in prog:
+		var f: Array[float] = []
+		for m in chord:
+			f.append(440.0 * pow(2.0, (float(m) - 69.0) / 12.0))
+		freqs.append(f)
+	for i in range(n):
+		var t := float(i) / sr
+		var v := 0.0
+		for f: float in freqs[int(t / bar) % 4]:
+			v += 0.10 * sin(TAU * f * t) + 0.03 * sin(TAU * 2.0 * f * t)
+		buf[i] = v
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var k := 0
+	while k * beat < seconds:
+		var st := int(k * beat * sr)
+		for j in range(int(0.25 * sr)):
+			if st + j >= n:
+				break
+			var tt := float(j) / sr
+			buf[st + j] += 0.9 * sin(TAU * (50.0 * tt + 90.0 * (1.0 - exp(-tt * 30.0)) / 30.0)) * exp(-tt * 9.0)
+		if k % 2 == 1:
+			for j in range(int(0.12 * sr)):
+				if st + j < n:
+					buf[st + j] += 0.25 * rng.randf_range(-1.0, 1.0) * exp(-float(j) / sr * 30.0)
+		var hs := int((k * beat + beat * 0.5) * sr)
+		for j in range(int(0.04 * sr)):
+			if hs + j < n:
+				buf[hs + j] += 0.10 * rng.randf_range(-1.0, 1.0) * exp(-float(j) / sr * 90.0)
+		k += 1
+	var peak := 0.0001
+	for x in buf:
+		peak = maxf(peak, absf(x))
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		data.encode_s16(i * 2, int(clampf(buf[i] / peak * level, -1.0, 1.0) * 32767.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = sr
+	w.stereo = false
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+## Runs music through the native MIC path at a frame-rate cap and returns
+## {bpm, root, scale, key_changes, fps_ok, badge, lock_s} once tempo (if the
+## frame rate allows it) and key have locked, after at least min_s seconds.
+func _mic_music_run(mic: MicAudioAnalyzer, music: AudioStreamWAV, fps: int, min_s: float = 12.0, max_s: float = 20.0) -> Dictionary:
+	var keys: Array = []
+	var cb := func(root: int, sc: int, _c: float) -> void: keys.append([root, sc])
+	mic.key_locked.connect(cb)
+	Engine.max_fps = fps
+	mic._reset_analysis_state()
+	mic.enabled = true
+	mic._begin_native_capture(music)
+	var t0 := Time.get_ticks_msec()
+	var lock_s := -1.0
+	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
+		await process_frame
+		var tempo_done := mic.detected_bpm > 0.0 or not mic.tempo_frame_rate_ok
+		if lock_s < 0.0 and mic.detected_bpm > 0.0:
+			lock_s = (Time.get_ticks_msec() - t0) / 1000.0
+		if tempo_done and mic.detected_root >= 0 and Time.get_ticks_msec() - t0 > int(min_s * 1000.0):
+			break
+	Engine.max_fps = 0
+	mic.key_locked.disconnect(cb)
+	return {"bpm": mic.detected_bpm, "root": mic.detected_root, "scale": mic.detected_scale, "key_changes": keys.size(),
+		"fps_ok": mic.tempo_frame_rate_ok, "badge": mic.get_lock_badge_text(), "lock_s": lock_s}
+
+
 func _test_mic_sync() -> void:
 	var M := MicAudioAnalyzer
 	_check(ProjectSettings.get_setting_with_override_and_custom_features("audio/driver/enable_input", PackedStringArray(["android"])) == true, "project: audio input enabled for Android")
@@ -313,6 +397,21 @@ func _test_mic_sync() -> void:
 			if ev.get("name") == "mic_sync" and (ev.get("props", {}) as Dictionary).get("source") == "native":
 				saw_listen = true
 	_check(saw_listen, "mic_sync telemetry: native listening event")
+
+	# Music: tempo and key lock at a phone's 60 fps and a slow 20 fps; at 9 fps
+	# (software rendering) tempo is withheld rather than wrong, key still locks.
+	var a_minor := M.scale_pitch_mask(9, SynthPresets.ScaleMode.MINOR)
+	for track: Array in [[124.0, 60], [97.0, 20], [140.0, 60], [124.0, 9]]:
+		var bpm: float = track[0]
+		var fps: int = track[1]
+		var r := await _mic_music_run(mic, _music_loop(bpm, 24.0), fps, 12.0 if fps >= 15 else 8.0)
+		var tag := "%d BPM track at %d fps" % [int(bpm), fps]
+		if fps >= 15:
+			_check(absf(float(r.bpm) - bpm) <= 2.0, "MIC tempo, %s: %.0f BPM (locked after %.1f s)" % [tag, float(r.bpm), float(r.lock_s)])
+		else:
+			_check(float(r.bpm) == 0.0 and not bool(r.fps_ok) and String(r.badge).contains("15+ FPS"), "MIC tempo, %s: withheld, says so (%s)" % [tag, r.badge])
+		_check(int(r.root) >= 0 and M.scale_pitch_mask(int(r.root), int(r.scale)) == a_minor, "MIC key, %s: %s %s has the notes of A minor" % [tag, SynthPresets.NOTE_NAMES[maxi(int(r.root), 0)], SynthPresets.SCALE_NAMES[int(r.scale)]])
+		_check(int(r.key_changes) <= 1, "MIC key, %s: holds steady (%d key change%s)" % [tag, int(r.key_changes), "" if int(r.key_changes) == 1 else "s"])
 
 	# Digital silence (dead capture / OS privacy toggle) gives up after NATIVE_NO_INPUT_WAIT.
 	mic._begin_native_capture(_bin_tone([880.0], 0.0))

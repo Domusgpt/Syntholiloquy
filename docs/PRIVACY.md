@@ -75,11 +75,11 @@ except exports in `Download/`. Android backup is disabled
   camera is released when the app goes to the background or AIR CAM is
   turned off. If you deny the permission, AIR CAM falls back to touch.
 - **Microphone (MIC sync), web and Android:** asked for only when you turn
-  on MIC. The sound is analysed in memory into a 12-note chroma profile and a
-  level to follow the key and chords you play; it is never recorded, played
-  back, stored or sent. On Android the analysis runs on a muted bus, and the
-  microphone is released when the app goes to the background or MIC is
-  turned off.
+  on MIC. The sound is analysed in memory into a 12-note chroma profile, an
+  onset envelope and a level to follow the key and tempo of the music; it is
+  never recorded, played back, stored or sent. On Android the analysis runs
+  on a muted bus, and the microphone is released when the app goes to the
+  background or MIC is turned off.
 - **Android APK:** declares `CAMERA` (AIR CAM), `RECORD_AUDIO` (MIC sync),
   each asked for only when you turn the feature on, and `INTERNET` (ASK AI;
   a normal permission, granted at install). Motion sensors (tilt/gyro

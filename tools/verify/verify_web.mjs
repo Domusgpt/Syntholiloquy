@@ -297,6 +297,28 @@ async function shot(page, name) {
 	});
 	audioCheck(bridgePeak > 0.01, 'AI bridge: triggerChord reaches audio', `peak ${bridgePeak.toFixed(3)}`);
 
+	// ASK AI end to end: the real UI (AI BRIDGE → idea chip) → Godot HTTPRequest
+	// (fetch) → the live Syntholiloquy AI Space → model → validated commands
+	// applied to the synth. Skip with --no-ai (offline runs).
+	if (!args.includes('--no-ai')) {
+		const stateNow = () => page.evaluate(() => { const a = window.SyntholiloquyLLM; a.getState(); return JSON.stringify(a.lastResult); });
+		const before = await stateNow();
+		await page.mouse.click(433, 609); // AI BRIDGE (bank row; re-measure if the layout changes)
+		await page.waitForTimeout(900);
+		await page.mouse.click(128, 130); // TRY: DARK TECHNO BASS
+		let aiEv = null;
+		for (let i = 0; i < 120 && !aiEv; i++) {
+			await page.waitForTimeout(500);
+			aiEv = await page.evaluate(() => window.syntholiloquy.diagnostics().events.filter((e) => e.name === 'ai_request').pop() || null);
+		}
+		await shot(page, '09-ask-ai');
+		check(aiEv && aiEv.props.ok && aiEv.props.n_commands > 0, 'ASK AI: live service returns a patch', aiEv ? JSON.stringify(aiEv.props) : 'no ai_request event in 60 s');
+		const after = await stateNow();
+		check(after !== before, 'ASK AI: the patch changes the synth state', after !== before ? 'state changed' : 'state unchanged');
+		await page.mouse.click(1210, 47); // CLOSE
+		await page.waitForTimeout(400);
+	}
+
 	// Telemetry: Godot's AppTelemetry should have reported through the host.
 	const ev = await page.evaluate(() => window.syntholiloquy.diagnostics().events);
 	const names = new Set(ev.map((e) => e.name));
