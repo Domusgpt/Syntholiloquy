@@ -18,7 +18,7 @@ Newest entries at the bottom. All times are UTC.
 | Run standalone on web without the Pillowfort host | done | `platform/web/shell.html` |
 | Run standalone on Android (storage, exports, lifecycle) | done | `pillowfort/storage.gd`, `scripts/export_sink.gd` |
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
-| Headless test suite | done, 86/86 | `tests/run_tests.gd` |
+| Headless test suite | done, 89/89 | `tests/run_tests.gd` |
 | Chromium end-to-end verifier | done, 25/25 (incl. AIR CAM on a fake camera) | `tools/verify/verify_web.mjs` |
 | CI: test, build, verify, release, Space deploy | green on GitHub (`5467c93`) | `.github/workflows/build.yml` |
 | Web app live on a Hugging Face Space | **live**, 25/25 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
@@ -350,11 +350,25 @@ Causes and fixes (`scripts/mic_audio_analyzer.gd`):
 - **Low frame rates alias.** Below ~13 analysed frames a second the beat's
   harmonics alias into the tempo range (110 BPM read as 116). Tempo is
   then held and the pill says "TEMPO NEEDS 15+ FPS"; key still works.
-- **Key followed the current chord.** The chroma window was ~2.4 s, and
-  window leakage smeared each note into its neighbours. Now an ~8 s window
-  over spectral peaks only, 3 s before the first lock, and a mode that has
-  the same notes as a major/minor key must beat it clearly (stops A minor
-  reading as E Phrygian and moving the synth's root to E).
+- **Key followed the current note or chord** (owner: "it's changing key to
+  the current note; read the sets of notes and decide the key"; "songs
+  don't usually change key much"). The chroma window was ~2.4 s and window
+  leakage smeared each note into its neighbours; one held D note locked
+  D MAJ, because its own harmonics (A, F#) look like a D major chord. Now:
+  - the key comes from the notes heard over ~15 s (spectral peaks only),
+    scored against every key's scale, not from the latest sound;
+  - **pitch variety gate**: the chroma must spread over at least 6
+    effective pitch classes (exp of its entropy). A held note reads 3.9, a
+    song 9–11, so a note or drone never sets a key;
+  - **sticky lock**: moving to a different set of notes needs the best
+    major/minor reading to beat the locked key by 0.05, net over 16
+    evaluations (~8 s or more), while the last ~3 s also pass the variety
+    gate. Evidence is counted per set of notes (D MIN and A PHRYG are one
+    set) and leaks rather than resets;
+  - within the same notes, the tonic may move (A PHRYG → D MIN after a key
+    change) only after holding ~5 s of varied music; a mode name must beat
+    the plain major/minor reading by 0.10;
+  - RE-CAL clears everything at once for a new song.
 - Whole-BPM changes reach the synth (the 1.2 BPM threshold left it 1 BPM
   off). Tempo work alternates halves / whole between frames: ~1.1 ms a
   tick here.
@@ -366,12 +380,16 @@ sweep (median first lock 6.9 s, 96% of readings within ±1.5 BPM at
 
 Checks:
 
-- Headless **86/86**: tempo ±2 BPM for 124 @ 60 fps, 97 @ 20 fps, 140 @ 60
-  fps; 9 fps withholds tempo and says so; key has A minor's notes and locks
-  once in every case.
+- Headless **89/89**: tempo within 2 BPM of the tempo as played (the
+  headless audio clock runs x0.986–0.995 depending on the machine, now
+  measured) for 124 @ 60 fps, 97 @ 20 fps, 140 @ 60 fps; 9 fps withholds
+  tempo and says so; an A minor song locks **A MIN** exactly, once, at
+  every frame rate; one held D sets no key; A minor song then a held D for
+  10 s stays A MIN; a song that moves A minor → D minor is followed to
+  **D MIN** (the hardest case: the keys share 6 of 7 notes).
 - Web build in Chromium with a fake microphone playing seamless loops:
   124 BPM → 124, A MIN, steady for 45 s; 97 BPM → 97 (synth BPM 97) at
   15 fps; 1280×720 under software rendering (10 fps) → key A MIN, "TEMPO
-  NEEDS 15+ FPS".
+  NEEDS 15+ FPS"; a held D note → no key, no tempo, synth untouched.
 - Not checked: a real room through a phone microphone.
 

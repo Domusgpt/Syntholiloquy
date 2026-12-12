@@ -44,6 +44,24 @@ const TEMPO_AGREE_TOLERANCE := 0.04
 ## a second the beat's harmonics alias into the tempo range (a 110 BPM track
 ## measured as 116), so tempo holds rather than report a wrong value.
 const TEMPO_MIN_ANALYSIS_HZ := 13.0
+## Key: the chroma integrates over ~15 s so it is the song's pitch content,
+## not the chord or note playing now.
+const KEY_CHROMA_DECAY := 0.99778  # per 30 Hz step: exp(-1 / (30 * 15))
+## A key needs pitch variety: the chroma must spread over at least this many
+## pitch classes (exp of its entropy). One held note reads ~4 (its harmonics
+## add the fifth and third, which looks like a major chord on that note); a
+## song reads 9-11.
+const KEY_MIN_PITCH_VARIETY := 6.0
+## Moving a locked key: the new key must beat the locked one by this much
+## correlation, net, over KEY_SWITCH_EVALS evaluations (~8 s or more; songs
+## rarely change key, and RE-CAL starts over at once for a new song), and
+## the last ~3 s must themselves have pitch variety (KEY_MIN_PITCH_VARIETY):
+## a drone, a held note or one long chord cannot move the key.
+const KEY_SWITCH_MARGIN := 0.05
+const KEY_SWITCH_EVALS := 16
+const KEY_RECENT_DECAY := 0.98895  # per 30 Hz step: exp(-1 / (30 * 3))
+## Same notes, new tonic (A MIN -> C MAJ): evaluations in a row (~5 s).
+const KEY_TONIC_EVALS := 10
 const BPM_EVAL_INTERVAL := 0.40
 const KEY_EVAL_INTERVAL := 0.50
 const NOISE_FLOOR := 0.042
@@ -92,6 +110,9 @@ var bpm_confidence: float = 0.0
 var detected_root: int = -1               # 0..11 pitch class, -1 = unlocked
 var detected_scale: int = SynthPresets.ScaleMode.MINOR
 var key_confidence: float = 0.0
+var pitch_variety: float = 0.0           # effective pitch classes in the chroma (see KEY_MIN_PITCH_VARIETY)
+var recent_pitch_variety: float = 0.0    # the same over the last ~3 s
+var _chroma_recent := PackedFloat32Array()
 
 # Internal DSP buffers
 var _sample_rate: float = 48000.0
@@ -120,9 +141,12 @@ var tempo_frame_rate_ok: bool = true
 
 var _chroma_accum := PackedFloat32Array()
 var _chroma_energy_frames: int = 0
-var _cand_root: int = -1
-var _cand_scale: int = SynthPresets.ScaleMode.MINOR
 var _cand_streak: int = 0
+var _tonic_root: int = -1
+var _cand_mask: int = -1
+var _switch_evidence: float = 0.0
+var _tonic_scale: int = -1
+var _tonic_streak: int = 0
 var _last_emitted_root: int = -1
 var _last_emitted_scale: int = -1
 
@@ -178,6 +202,8 @@ func _ready() -> void:
 	_flux_ring.fill(0.0)
 	_chroma_accum.resize(12)
 	_chroma_accum.fill(0.0)
+	_chroma_recent.resize(12)
+	_chroma_recent.fill(0.0)
 	var radius := int(ONSET_SMOOTH_SIGMA * 3.0) + 1
 	_onset_kernel.resize(radius * 2 + 1)
 	var ksum := 0.0
@@ -300,6 +326,9 @@ func _reset_analysis_state() -> void:
 	detected_root = -1
 	detected_scale = SynthPresets.ScaleMode.MINOR
 	key_confidence = 0.0
+	pitch_variety = 0.0
+	recent_pitch_variety = 0.0
+	_chroma_recent.fill(0.0)
 	_flux_ring.fill(0.0)
 	_flux_head = 0
 	_flux_count = 0
@@ -314,9 +343,12 @@ func _reset_analysis_state() -> void:
 	tempo_frame_rate_ok = true
 	_chroma_accum.fill(0.0)
 	_chroma_energy_frames = 0
-	_cand_root = -1
-	_cand_scale = SynthPresets.ScaleMode.MINOR
 	_cand_streak = 0
+	_tonic_root = -1
+	_cand_mask = -1
+	_switch_evidence = 0.0
+	_tonic_scale = -1
+	_tonic_streak = 0
 	_last_emitted_root = -1
 	_last_emitted_scale = -1
 	_sample_accum = 0.0
@@ -851,17 +883,20 @@ func _analyze_frame(steps: int = 1) -> void:
 	if has_signal and flux_val > thresh:
 		mic_beat_pulse = clampf(maxf(mic_beat_pulse, (flux_val - thresh) * 2.2 + 0.45), 0.0, 1.0)
 
-	# Rolling chromagram accumulation, ~8 s time constant: long enough to span
+	# Rolling chromagram accumulation, ~15 s time constant: long enough to span
 	# a chord progression, so the key is the song's and not the current chord's.
 	if has_signal:
-		var decay := pow(0.9958, float(steps))
+		var decay := pow(KEY_CHROMA_DECAY, float(steps))
+		var decay_recent := pow(KEY_RECENT_DECAY, float(steps))
 		for p in range(12):
 			_chroma_accum[p] = _chroma_accum[p] * decay + frame_chroma[p] * float(steps)
+			_chroma_recent[p] = _chroma_recent[p] * decay_recent + frame_chroma[p] * float(steps)
 		_chroma_energy_frames += steps
 	else:
 		var fade := pow(0.992, float(steps))
 		for p in range(12):
 			_chroma_accum[p] *= fade
+			_chroma_recent[p] *= fade
 
 
 func _evaluate_bpm() -> void:
@@ -1054,13 +1089,19 @@ static func _same_tempo(a: float, b: float) -> bool:
 
 
 func _evaluate_key() -> void:
-	if _chroma_energy_frames < 90:  # Need ~3 s of pitched audio
+	if _chroma_energy_frames < 120:  # Need ~4 s of pitched audio
 		return
 
 	var sum_c := 0.0
 	for p in range(12):
 		sum_c += _chroma_accum[p]
 	if sum_c < 0.25:
+		return
+	# One note (or a bare interval) is not a key: hold whatever is locked.
+	pitch_variety = _pitch_variety(_chroma_accum)
+	recent_pitch_variety = _pitch_variety(_chroma_recent)
+	if pitch_variety < KEY_MIN_PITCH_VARIETY:
+		_cand_streak = 0
 		return
 
 	var mean_c := sum_c / 12.0
@@ -1088,8 +1129,15 @@ func _evaluate_key() -> void:
 		[HARM_MIN_PROFILE, SynthPresets.ScaleMode.HARMONIC_MINOR, 0.94],
 	]
 
+	var plain_root := -1
+	var plain_scale := SynthPresets.ScaleMode.MINOR
+	var plain_best := -2.0
 	for root in range(12):
 		var maj_r := _correlate_profile(norm_c, std_c, MAJOR_PROFILE, root)
+		if maj_r > plain_best:
+			plain_best = maj_r
+			plain_root = root
+			plain_scale = SynthPresets.ScaleMode.MAJOR
 		if maj_r > best_corr:
 			second_corr = best_corr
 			best_corr = maj_r
@@ -1099,6 +1147,10 @@ func _evaluate_key() -> void:
 			second_corr = maj_r
 
 		var min_r := _correlate_profile(norm_c, std_c, MINOR_PROFILE, root)
+		if min_r > plain_best:
+			plain_best = min_r
+			plain_root = root
+			plain_scale = SynthPresets.ScaleMode.MINOR
 		if min_r > best_corr:
 			second_corr = best_corr
 			best_corr = min_r
@@ -1142,8 +1194,8 @@ func _evaluate_key() -> void:
 		return
 
 	# Same notes, different centre: prefer the plain major/minor reading unless
-	# the mode is clearly stronger. (An A minor progression with a loud E minor
-	# chord otherwise reads as E Phrygian and moves the synth's root to E.)
+	# the mode is clearly stronger (by 0.10). An A minor progression with a
+	# loud E minor chord otherwise reads as E Phrygian and moves the root to E.
 	if best_scale != SynthPresets.ScaleMode.MAJOR and best_scale != SynthPresets.ScaleMode.MINOR:
 		var mode_mask := scale_pitch_mask(best_root, best_scale)
 		var plain_corr := -2.0
@@ -1152,7 +1204,7 @@ func _evaluate_key() -> void:
 				if scale_pitch_mask(r, sc) != mode_mask:
 					continue
 				var cr := _correlate_profile(norm_c, std_c, MAJOR_PROFILE if sc == SynthPresets.ScaleMode.MAJOR else MINOR_PROFILE, r)
-				if cr >= best_corr - 0.06 and cr > plain_corr:
+				if cr >= best_corr - 0.10 and cr > plain_corr:
 					plain_corr = cr
 					best_root = r
 					best_scale = sc
@@ -1160,29 +1212,56 @@ func _evaluate_key() -> void:
 	var margin := clampf(best_corr - second_corr, 0.0, 1.0)
 	key_confidence = clampf(best_corr * 0.78 + margin * 1.2, 0.0, 1.0)
 
-	# A relative mode of the locked key (A MIN vs E PHRYG, C MAJ vs A MIN) has
-	# the same notes: the music has not changed key, so keep the lock rather
-	# than retune the synth back and forth.
-	if detected_root >= 0 and scale_pitch_mask(best_root, best_scale) == scale_pitch_mask(detected_root, detected_scale):
-		_cand_root = detected_root
-		_cand_scale = detected_scale
-		_cand_streak = 0
-		return
-
-	if best_root == _cand_root and best_scale == _cand_scale:
-		_cand_streak += 1
+	var best_mask := scale_pitch_mask(best_root, best_scale)
+	if detected_root < 0:
+		# First lock: the same set of notes on 4 evaluations in a row (~2 s), or
+		# at once on a very strong correlation.
+		if best_mask == _cand_mask:
+			_cand_streak += 1
+		else:
+			_cand_mask = best_mask
+			_cand_streak = 1
+		if _cand_streak < 4 and best_corr < 0.80:
+			return
+	elif best_mask == scale_pitch_mask(detected_root, detected_scale):
+		# Same set of notes as the lock (A MIN vs C MAJ vs E PHRYG): the notes
+		# the synth plays are right already. Only the tonic may move, and only
+		# when the new reading holds for KEY_TONIC_EVALS evaluations of varied
+		# music (after a key change the old song's tonic lingers in the window).
+		_switch_evidence = maxf(0.0, _switch_evidence - 1.0)
+		if best_root == detected_root and best_scale == detected_scale:
+			_tonic_streak = 0
+			return
+		if best_root == _tonic_root and best_scale == _tonic_scale and recent_pitch_variety >= KEY_MIN_PITCH_VARIETY:
+			_tonic_streak += 1
+		else:
+			_tonic_root = best_root
+			_tonic_scale = best_scale
+			_tonic_streak = 1 if recent_pitch_variety >= KEY_MIN_PITCH_VARIETY else 0
+		if _tonic_streak < KEY_TONIC_EVALS:
+			return
+		_tonic_streak = 0
 	else:
-		_cand_root = best_root
-		_cand_scale = best_scale
-		_cand_streak = 1
-
-	# Require stability: first lock after 3 consecutive evaluations (~1.5 s, or
-	# a very strong correlation > 0.74); moving an existing lock to a different
-	# key takes 5 (~2.5 s), so a passing chord does not retune the synth.
-	if detected_root < 0 and _cand_streak < 3 and best_corr < 0.74:
-		return
-	if detected_root >= 0 and _cand_streak < 5:
-		return
+		# A different set of notes. Songs rarely change key, so this takes
+		# lasting evidence: the best major/minor reading must beat the locked key
+		# by KEY_SWITCH_MARGIN while the last ~3 s have pitch variety (a held
+		# note or a drone never counts). Evidence is counted per set of notes
+		# (D MIN and A PHRYG are one set) and leaks rather than resets, so one
+		# wobbly evaluation does not wipe it.
+		var plain_mask := scale_pitch_mask(plain_root, plain_scale)
+		var beats := recent_pitch_variety >= KEY_MIN_PITCH_VARIETY and plain_best >= _key_correlation(norm_c, std_c, detected_root, detected_scale) + KEY_SWITCH_MARGIN
+		if plain_mask == _cand_mask:
+			_switch_evidence = _switch_evidence + 1.0 if beats else maxf(0.0, _switch_evidence - 1.0)
+		else:
+			_switch_evidence = maxf(0.0, _switch_evidence - 1.0)
+			if _switch_evidence <= 0.0:
+				_cand_mask = plain_mask
+				_switch_evidence = 1.0 if beats else 0.0
+		if _switch_evidence < float(KEY_SWITCH_EVALS):
+			return
+		_switch_evidence = 0.0
+		best_root = plain_root
+		best_scale = plain_scale
 
 	detected_root = best_root
 	detected_scale = best_scale
@@ -1197,6 +1276,43 @@ func _evaluate_key() -> void:
 		_last_emitted_scale = detected_scale
 		status_message = get_lock_badge_text()
 		key_locked.emit(detected_root, detected_scale, key_confidence)
+
+
+## Effective number of pitch classes in a chroma: exp of its entropy (1..12).
+static func _pitch_variety(chroma: PackedFloat32Array) -> float:
+	var total := 0.0
+	for p in range(12):
+		total += chroma[p]
+	if total <= 0.0:
+		return 0.0
+	var entropy := 0.0
+	for p in range(12):
+		var q := chroma[p] / total
+		if q > 0.0:
+			entropy -= q * log(q)
+	return exp(entropy)
+
+
+## Correlation of the chroma with a key, with the same mode bias the search uses.
+func _key_correlation(norm_c: PackedFloat32Array, std_c: float, root: int, scale_mode: int) -> float:
+	match scale_mode:
+		SynthPresets.ScaleMode.MAJOR:
+			return _correlate_profile(norm_c, std_c, MAJOR_PROFILE, root)
+		SynthPresets.ScaleMode.MINOR:
+			return _correlate_profile(norm_c, std_c, MINOR_PROFILE, root)
+		SynthPresets.ScaleMode.DORIAN:
+			return _correlate_profile(norm_c, std_c, DORIAN_PROFILE, root) * 0.94
+		SynthPresets.ScaleMode.MIXOLYDIAN:
+			return _correlate_profile(norm_c, std_c, MIXOLYDIAN_PROFILE, root) * 0.94
+		SynthPresets.ScaleMode.LYDIAN:
+			return _correlate_profile(norm_c, std_c, LYDIAN_PROFILE, root) * 0.94
+		SynthPresets.ScaleMode.PHRYGIAN:
+			return _correlate_profile(norm_c, std_c, PHRYGIAN_PROFILE, root) * 0.94
+		SynthPresets.ScaleMode.HARMONIC_MINOR:
+			return _correlate_profile(norm_c, std_c, HARM_MIN_PROFILE, root) * 0.94
+		SynthPresets.ScaleMode.PENTATONIC:
+			return _correlate_profile(norm_c, std_c, PENTA_PROFILE, root) * 1.02
+	return -2.0
 
 
 ## 12-bit set of the pitch classes in a key (bit n = pitch class n).

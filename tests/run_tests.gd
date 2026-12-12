@@ -272,7 +272,30 @@ func _bin_tone(freqs_hz: Array, amp: float) -> AudioStreamWAV:
 
 ## Music for MIC sync: i-iv-v-i in A minor (Am, Dm, Em, Am) over a kick on
 ## every beat, a clap on 2 and 4 and off-beat hats, at the given tempo.
-func _music_loop(bpm: float, seconds: float, level: float = 0.8) -> AudioStreamWAV:
+## A held note (harmonics 1..8 at 1/n), as a synth pad or a sung note sounds.
+func _held_note(midi: int, seconds: float) -> AudioStreamWAV:
+	var sr := 22050
+	var n := int(sr * seconds)
+	var f0 := 440.0 * pow(2.0, (float(midi) - 69.0) / 12.0)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var t := float(i) / sr
+		var v := 0.0
+		for h in range(1, 9):
+			if f0 * h < sr * 0.45:
+				v += sin(TAU * f0 * h * t) / float(h)
+		data.encode_s16(i * 2, int(clampf(v * 0.3, -1.0, 1.0) * 32767.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = sr
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+func _music_loop(bpm: float, seconds: float, level: float = 0.8, transpose: int = 0) -> AudioStreamWAV:
 	var sr := 22050
 	var n := int(sr * seconds)
 	var beat := 60.0 / bpm
@@ -284,7 +307,7 @@ func _music_loop(bpm: float, seconds: float, level: float = 0.8) -> AudioStreamW
 	for chord in prog:
 		var f: Array[float] = []
 		for m in chord:
-			f.append(440.0 * pow(2.0, (float(m) - 69.0) / 12.0))
+			f.append(440.0 * pow(2.0, (float(m + transpose) - 69.0) / 12.0))
 		freqs.append(f)
 	for i in range(n):
 		var t := float(i) / sr
@@ -362,6 +385,36 @@ func _mic_music_run(mic: MicAudioAnalyzer, music: AudioStreamWAV, fps: int, min_
 		"fps_ok": mic.tempo_frame_rate_ok, "badge": mic.get_lock_badge_text(), "lock_s": lock_s}
 
 
+## Plays [stream, seconds] segments in a row through the native MIC path at
+## 60 fps without resetting the analysis; a segment ends early once the key's
+## notes equal stop_mask. Returns {root, scale, changes, variety, switch_s}.
+func _mic_key_script(mic: MicAudioAnalyzer, segments: Array, stop_mask: int = -1) -> Dictionary:
+	var keys: Array = []
+	var cb := func(r: int, sc: int, _c: float) -> void: keys.append([r, sc])
+	mic.key_locked.connect(cb)
+	Engine.max_fps = 60
+	mic._reset_analysis_state()
+	mic.enabled = true
+	var switch_s := -1.0
+	for seg: Array in segments:
+		mic._begin_native_capture(seg[0])
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < int(float(seg[1]) * 1000.0):
+			await process_frame
+			if stop_mask >= 0 and seg == segments.back() and mic.detected_root >= 0 and MicAudioAnalyzer.scale_pitch_mask(mic.detected_root, mic.detected_scale) == stop_mask and mic.detected_scale <= SynthPresets.ScaleMode.MAJOR and mic._tonic_streak == 0 and Time.get_ticks_msec() - t0 > 20000:
+				switch_s = (Time.get_ticks_msec() - t0) / 1000.0
+				break
+	Engine.max_fps = 0
+	mic.key_locked.disconnect(cb)
+	return {"root": mic.detected_root, "scale": mic.detected_scale, "changes": keys.size(), "variety": mic.pitch_variety, "switch_s": switch_s}
+
+
+func _key_name(r: Dictionary) -> String:
+	if int(r.root) < 0:
+		return "no key"
+	return "%s %s" % [SynthPresets.NOTE_NAMES[int(r.root)], SynthPresets.SCALE_NAMES[int(r.scale)]]
+
+
 func _test_mic_sync() -> void:
 	var M := MicAudioAnalyzer
 	_check(ProjectSettings.get_setting_with_override_and_custom_features("audio/driver/enable_input", PackedStringArray(["android"])) == true, "project: audio input enabled for Android")
@@ -419,8 +472,18 @@ func _test_mic_sync() -> void:
 			_check(absf(float(r.rate) - 1.0) < 0.05 and absf(float(r.bpm) - played) <= 2.0, "MIC tempo, %s: %.0f BPM for %.1f as played (audio clock x%.3f; locked after %.1f s)" % [tag, float(r.bpm), played, float(r.rate), float(r.lock_s)])
 		else:
 			_check(float(r.bpm) == 0.0 and not bool(r.fps_ok) and String(r.badge).contains("15+ FPS"), "MIC tempo, %s: withheld, says so (%s)" % [tag, r.badge])
-		_check(int(r.root) >= 0 and M.scale_pitch_mask(int(r.root), int(r.scale)) == a_minor, "MIC key, %s: %s %s has the notes of A minor" % [tag, SynthPresets.NOTE_NAMES[maxi(int(r.root), 0)], SynthPresets.SCALE_NAMES[int(r.scale)]])
+		_check(int(r.root) == 9 and int(r.scale) == SynthPresets.ScaleMode.MINOR, "MIC key, %s: %s (an A minor song)" % [tag, _key_name(r)])
 		_check(int(r.key_changes) <= 1, "MIC key, %s: holds steady (%d key change%s)" % [tag, int(r.key_changes), "" if int(r.key_changes) == 1 else "s"])
+
+	# Key means the song's key, not the note playing now.
+	var held := await _mic_key_script(mic, [[_held_note(62, 10.0), 9.0]])
+	_check(int(held.root) < 0, "MIC key: one held note (D) is not a key (no lock; pitch variety %.1f)" % float(held.variety))
+	var stay := await _mic_key_script(mic, [[_music_loop(124.0, 24.0), 14.0], [_held_note(62, 12.0), 10.0]])
+	_check(int(stay.root) == 9 and int(stay.changes) == 1, "MIC key: A minor song, then a held D for 10 s: stays %s (%d key change%s)" % [_key_name(stay), int(stay.changes), "" if int(stay.changes) == 1 else "s"])
+	var d_minor := M.scale_pitch_mask(2, SynthPresets.ScaleMode.MINOR)
+	var moved := await _mic_key_script(mic, [[_music_loop(124.0, 24.0), 14.0], [_music_loop(124.0, 24.0, 0.8, 5), 45.0]], d_minor)
+	var plain_d := (int(moved.root) == 2 and int(moved.scale) == SynthPresets.ScaleMode.MINOR) or (int(moved.root) == 5 and int(moved.scale) == SynthPresets.ScaleMode.MAJOR)
+	_check(plain_d and int(moved.changes) <= 3, "MIC key: song moves from A minor to D minor: follows to %s (%d key changes)" % [_key_name(moved), int(moved.changes)])
 
 	# Digital silence (dead capture / OS privacy toggle) gives up after NATIVE_NO_INPUT_WAIT.
 	mic._begin_native_capture(_bin_tone([880.0], 0.0))
