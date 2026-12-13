@@ -20,15 +20,15 @@ Newest entries at the bottom. All times are UTC.
 | Telemetry: on-device, no network unless an endpoint is configured | done | `app/telemetry.gd`, [PRIVACY.md](PRIVACY.md) |
 | Headless test suite | done, 112/112 | `tests/run_tests.gd` |
 | Chromium end-to-end verifier | done, 37/37 (AIR CAM on a fake camera, MIC, ASK AI end to end, typing on a phone) | `tools/verify/verify_web.mjs` |
-| CI: test, build, verify, release, Space deploy | green on GitHub (`1f13110`, run 49030965715) | `.github/workflows/build.yml` |
-| Web app live on a Hugging Face Space | **live 1.2.1** (`1f13110`), 33/33 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
+| CI: test, build, verify, release, Space deploy | green on GitHub (`df27e0e`, run 49042788045) | `.github/workflows/build.yml` |
+| Web app live on a Hugging Face Space | **live 1.2.2** (`df27e0e`), 37/37 against the live URL | https://gen-rl-millz-syntholiloquy.static.hf.space |
 | Signed APK hosted | **live** on the Space (`download/`) | [DEPLOYMENT.md](DEPLOYMENT.md) |
 | GitHub Release | **blocked**: cloud sessions cannot create Releases | owner or a tag run with secrets |
 | AIR CAM in the Android app | done (1.1.0); needs on-device check | `scripts/air_theremin_tracker.gd` |
 | Upstream v2 merged (MIC, MIDI in, chord memory, tuner, AI bridge) | done (1.2.0) | `46bfc97`, `406b0bc` |
 | MIC sync in the Android app | done (1.2.0); needs on-device check | `scripts/mic_audio_analyzer.gd` |
 | MIC tempo + key accuracy (comb tempo, fps guard, key from note sets, sticky lock) | done, **live** (1.2.1) | `scripts/mic_audio_analyzer.gd` |
-| Typing into text fields on phones (text sheet above the keyboard) | done (1.2.2); needs a real-phone check | `app/touch_text_entry.gd`, `platform/web/shell.html` |
+| Typing into text fields on phones (text sheet above the keyboard) | done, **live** (1.2.2); needs a real-phone keyboard check | `app/touch_text_entry.gd`, `platform/web/shell.html` |
 | ASK AI: in-app prompt → open model → validated commands | done (1.2.0) | `scripts/ai_patch_client.gd`, `deploy/ai-proxy/` |
 | ASK AI service live with its own inference token | see 1.2.0 entry | https://huggingface.co/spaces/gen-rl-millz/syntholiloquy-ai |
 | APK run on a real device or emulator | **not done** (no emulator here) | open |
@@ -487,3 +487,35 @@ Checks:
 - `verify_web.mjs` (local build) **37/37**, 4 of them new typing checks.
 - Not checked: a real phone keyboard (Gboard, Samsung, iOS) and the Android
   app's sheet on a device.
+
+## 2026-12-13 02:15 UTC · 1.2.2 deployed (`df27e0e`)
+
+Built in a fresh Hugging Face sandbox from commit `df27e0e`, the same path
+as 1.2.1: Godot 4.5.2 and its export templates checked against the
+release SHA-512 sums, JDK 21, Android build-tools 35.0.1.
+
+- Headless tests in the sandbox: **112 passed, 0 failed** (they gate the build).
+- APK: release-signed (cert SHA-256 `7f795abb…d980`, v2 + v3 schemes),
+  `com.domusgpt.syntholiloquy` versionCode 5 / 1.2.2, targetSdk 35,
+  CAMERA / INTERNET / RECORD_AUDIO, arm64-v8a + armeabi-v7a,
+  sha256 `25d0fc14…651b`.
+- The signing keys went to the sandbox the same way as before (a one-time
+  key wrapped to the sandbox's RSA key) and were shredded there after
+  signing; the transfer files were shredded on both sides. The sandbox is
+  terminated.
+- Space commit `fa01f466`. Live `version.json`: 1.2.2, build `df27e0e`.
+  The APK downloaded from the live URL hashes to `25d0fc14…651b`.
+- `verify_web.mjs` against the live URL: **37/37** (typing on a phone,
+  ASK AI end to end in 3.0 s, MIC, AIR CAM, MIDI export, no CSP or console
+  errors).
+- Phone typing check against the live URL (Pixel 7 landscape, touch):
+  **13/13**. A tap on MOOD opens the sheet with the keyboard on its input;
+  typed plus composed "dreamy rain" reaches the engine (11 characters);
+  Enter runs MORPH; ✕ restores; desktop mouse and keyboard are unchanged.
+- GitHub CI green for `df27e0e` (run 49042788045).
+- Still open: a real phone keyboard (Gboard, Samsung, iOS) and the Android
+  app's native sheet on a device.
+- The ASK AI service runs on a forwarded token that expires
+  2026-12-13 03:09 UTC. After that the owner must set a fine-grained token
+  ("Make calls to Inference Providers") as the Space secret `HF_TOKEN` on
+  `gen-rl-millz/syntholiloquy-ai`.
